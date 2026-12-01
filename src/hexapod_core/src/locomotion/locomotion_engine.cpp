@@ -293,9 +293,17 @@ void LocomotionEngine::updateLocomotion(double dt) noexcept {
         idleTimer_ = 0.0;
     }
 
-    // Effective velocities: zero if stopping to center legs towards neutral stance
-    const Point3D activeLinVel = isCmdZero ? Point3D{0.0, 0.0, 0.0} : cmdLinearVel_;
-    const Point3D activeAngVel = isCmdZero ? Point3D{0.0, 0.0, 0.0} : cmdAngularVel_;
+    // Effective velocities: zero if stopping to center legs, or paused if a leg is laterally blocked
+    bool anySideBlocked = false;
+    for (size_t i = 0; i < 6; ++i) {
+        if (legControllers_[i].isSideBlocked()) {
+            anySideBlocked = true;
+            break;
+        }
+    }
+    const bool pauseMotion = isCmdZero || anySideBlocked;
+    const Point3D activeLinVel = pauseMotion ? Point3D{0.0, 0.0, 0.0} : cmdLinearVel_;
+    const Point3D activeAngVel = pauseMotion ? Point3D{0.0, 0.0, 0.0} : cmdAngularVel_;
 
     // 1. Advance continuous gait scheduler
     gaitScheduler_.update(dt);
@@ -337,25 +345,37 @@ void LocomotionEngine::updateLocomotion(double dt) noexcept {
         }
     }
 
-    // 3. Regulate mean stance height smoothly toward nominal chassis-frame foot Z
-    double sumStanceZ = 0.0;
+    // 3. Regulate mean chassis height smoothly using full 6-foot support memory
+    // Using all 6 feet prevents tripod-to-tripod yo-yo lifting and violent drops on elevated plates
+    double sumGroundZ = 0.0;
     double sumNominalZ = 0.0;
-    size_t stanceCount = 0;
     for (size_t i = 0; i < 6; ++i) {
-        if (legControllers_[i].isStance()) {
-            sumStanceZ += legControllers_[i].getStancePositionBodyFrame().z;
-            sumNominalZ += nominalFeetInBody_[i].z;
-            ++stanceCount;
-        }
+        sumGroundZ += lastGroundFeetNominal_[i].z;
+        sumNominalZ += nominalFeetInBody_[i].z;
     }
-    if (stanceCount > 0) {
-        const double meanStanceZ = sumStanceZ / static_cast<double>(stanceCount);
-        const double meanNominalZ = sumNominalZ / static_cast<double>(stanceCount);
-        const double zError = std::clamp(meanNominalZ - meanStanceZ, -0.025, 0.025);
-        constexpr double kHeightRecoveryRate = 2.5;  // 1/s
-        const double zStep = zError * std::min(1.0, kHeightRecoveryRate * std::max(0.0, dt));
+    const double meanGroundZ = sumGroundZ / 6.0;
+    const double meanNominalZ = sumNominalZ / 6.0;
+    const double rawZError = meanNominalZ - meanGroundZ;
+    constexpr double kHeightDeadband = 0.001;  // 1 mm deadband
+    const double zError = (std::abs(rawZError) > kHeightDeadband)
+                              ? std::clamp(rawZError, -0.025, 0.025)
+                              : 0.0;
+    constexpr double kHeightRecoveryRate = 2.0;  // Smooth 1/s recovery
+    const double zStep = zError * std::min(1.0, kHeightRecoveryRate * std::max(0.0, dt));
+    if (std::abs(zStep) > 1e-7) {
         for (size_t i = 0; i < 6; ++i) {
             if (legControllers_[i].isStance()) {
+                // Avoid pushing downward into an already heavily loaded foot on a rigid step
+                if (zStep < 0.0 && legs_[i]) {
+                    const auto femur = legs_[i]->getFemurJoint();
+                    const auto tibia = legs_[i]->getTibiaJoint();
+                    const double maxEff = std::max(
+                        femur ? std::abs(femur->getPresentEffort()) : 0.0,
+                        tibia ? std::abs(tibia->getPresentEffort()) : 0.0);
+                    if (maxEff >= config_.legConfig.contactConfig.criticalEffortThreshold) {
+                        continue;
+                    }
+                }
                 legControllers_[i].adjustStanceHeight(zStep);
                 lastGroundFeetNominal_[i] = legControllers_[i].getStancePositionBodyFrame();
             }
@@ -389,10 +409,31 @@ void LocomotionEngine::updateLocomotion(double dt) noexcept {
     previousEffPose_ = effPose;
 
     // 6. Apply combined body posture transform to commanded leg targets
+    // Clamp into reachable workspace if IK rejects extreme poses so a leg never freezes mid-step
     for (size_t i = 0; i < 6; ++i) {
         if (legs_[i]) {
             const Point3D targetBody = effPose.applyBodyIk(legControllers_[i].getTargetFootBodyFrame());
-            legs_[i]->setTargetInBodyFrame(targetBody);
+            if (!legs_[i]->setTargetInBodyFrame(targetBody)) {
+                const auto& mount = legs_[i]->getMounting().getTransform();
+                Point3D legPt = mount.inverseTransformPoint(targetBody);
+                const auto dims = HexapodGeometry::getDefaultLegDimensions();
+                const double rXY = std::hypot(legPt.x, legPt.y);
+                const double radial = rXY - dims.coxaLength;
+                const double dist = std::hypot(radial, legPt.z);
+                const double effTibia = std::hypot(dims.tibiaFootX, dims.tibiaFootZ);
+                const double maxReach = (dims.femurLength + effTibia) * 0.98;
+                if (dist > maxReach && dist > 1e-6) {
+                    const double scale = maxReach / dist;
+                    const double newRadial = radial * scale;
+                    const double newRXY = dims.coxaLength + newRadial;
+                    if (rXY > 1e-6) {
+                        legPt.x *= newRXY / rXY;
+                        legPt.y *= newRXY / rXY;
+                    }
+                    legPt.z *= scale;
+                    legs_[i]->setTargetInLegFrame(legPt);
+                }
+            }
         }
     }
 }

@@ -428,5 +428,45 @@ TEST(LocomotionEngineTest, StopOnBumpPreservesHeightAndEntersStanding) {
     EXPECT_TRUE(engine->getLatestTerrainEstimate().valid);
 }
 
+TEST(LocomotionEngineTest, SideBlockedPausesMotion) {
+    auto engine = LocomotionEngine::createDefault();
+
+    engine->requestStanding();
+    for (int i = 0; i < 110; ++i) {
+        engine->update(0.02);
+        simulateIdealJointTracking(*engine);
+    }
+
+    engine->setVelocityCommand(Point3D{0.10, 0.0, 0.0}, Point3D{0.0, 0.0, 0.0});
+    engine->update(0.02);
+    simulateIdealJointTracking(*engine);
+
+    // Find a stance leg and simulate sustained lateral jam on coxa (> 0.15 s)
+    size_t stanceIdx = 0;
+    for (size_t i = 0; i < 6; ++i) {
+        if (engine->getLegController(i).isStance()) {
+            stanceIdx = i;
+            break;
+        }
+    }
+
+    auto leg = engine->getLeg(stanceIdx);
+    const Point3D posBeforeJam = engine->getLegController(stanceIdx).getStancePositionBodyFrame();
+    for (int i = 0; i < 10; ++i) {
+        // Sustained tracking error + high coxa effort
+        leg->getCoxaJoint()->setPresentState(leg->getCoxaJoint()->getTargetAngle() - 0.15, 0.0, 2.5);
+        engine->update(0.02);
+    }
+
+    EXPECT_TRUE(engine->getLegController(stanceIdx).isSideBlocked());
+    const Point3D posAfterJam = engine->getLegController(stanceIdx).getStancePositionBodyFrame();
+    // Once blocked, horizontal stance integration stops pushing into the lateral obstacle
+    engine->update(0.02);
+    const Point3D posNext = engine->getLegController(stanceIdx).getStancePositionBodyFrame();
+    EXPECT_NEAR(posNext.x, posAfterJam.x, 1e-6);
+    EXPECT_NEAR(posNext.y, posAfterJam.y, 1e-6);
+    (void)posBeforeJam;
+}
+
 }  // namespace
 }  // namespace hexapod::core

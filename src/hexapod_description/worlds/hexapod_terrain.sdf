@@ -86,7 +86,7 @@
     </model>
 
     <!-- ===================================================================== -->
-    <!-- 1. CENTRAL TECHNICAL COURSE (y = 0.0 m, x = 0.90 -> 8.70 m)           -->
+    <!-- 1. CENTRAL TECHNICAL COURSE (y = 0.0 m, x = 1.10 -> 8.90 m)           -->
     <!-- ===================================================================== -->
 
     <!-- OBSTACLE 1: Lateral Banked Slope (Roll ~8 deg) with entry/exit ramps -->
@@ -95,36 +95,36 @@
       <link name="link">
         <!-- Entry ramp -->
         <collision name="entry_ramp_col">
-          <pose>1.075 0 0.028 0 -0.153 0</pose>
+          <pose>1.275 0 0.028 0 -0.153 0</pose>
           <geometry><box><size>0.36 0.90 0.020</size></box></geometry>
           <surface><friction><ode><mu>0.85</mu><mu2>0.85</mu2></ode></friction></surface>
         </collision>
         <visual name="entry_ramp_vis">
-          <pose>1.075 0 0.028 0 -0.153 0</pose>
+          <pose>1.275 0 0.028 0 -0.153 0</pose>
           <geometry><box><size>0.36 0.90 0.020</size></box></geometry>
           <material><ambient>0.25 0.55 0.45 1</ambient><diffuse>0.30 0.65 0.52 1</diffuse></material>
         </visual>
 
         <!-- Banked deck (roll 0.14 rad ~ 8 deg) -->
         <collision name="banked_deck_col">
-          <pose>1.80 0 0.055 0.14 0 0</pose>
+          <pose>2.00 0 0.055 0.14 0 0</pose>
           <geometry><box><size>1.10 0.90 0.020</size></box></geometry>
           <surface><friction><ode><mu>0.85</mu><mu2>0.85</mu2></ode></friction></surface>
         </collision>
         <visual name="banked_deck_vis">
-          <pose>1.80 0 0.055 0.14 0 0</pose>
+          <pose>2.00 0 0.055 0.14 0 0</pose>
           <geometry><box><size>1.10 0.90 0.020</size></box></geometry>
           <material><ambient>0.20 0.48 0.38 1</ambient><diffuse>0.25 0.58 0.45 1</diffuse></material>
         </visual>
 
         <!-- Exit ramp -->
         <collision name="exit_ramp_col">
-          <pose>2.525 0 0.028 0 0.153 0</pose>
+          <pose>2.725 0 0.028 0 0.153 0</pose>
           <geometry><box><size>0.36 0.90 0.020</size></box></geometry>
           <surface><friction><ode><mu>0.85</mu><mu2>0.85</mu2></ode></friction></surface>
         </collision>
         <visual name="exit_ramp_vis">
-          <pose>2.525 0 0.028 0 0.153 0</pose>
+          <pose>2.725 0 0.028 0 0.153 0</pose>
           <geometry><box><size>0.36 0.90 0.020</size></box></geometry>
           <material><ambient>0.25 0.55 0.45 1</ambient><diffuse>0.30 0.65 0.52 1</diffuse></material>
         </visual>
@@ -136,7 +136,7 @@
       <static>true</static>
       <link name="link">
         <collision name="step1_col">
-          <pose>3.125 0.0 -0.0025 0 0 0</pose>
+          <pose>3.325 0.0 -0.0025 0 0 0</pose>
           <geometry><box><size>0.25 0.90 0.035</size></box></geometry>
           <surface>
             <friction><ode><mu>0.85</mu><mu2>0.85</mu2></ode></friction>
@@ -144,13 +144,13 @@
           </surface>
         </collision>
         <visual name="step1_vis">
-          <pose>3.125 0.0 0.0075 0 0 0</pose>
+          <pose>3.325 0.0 0.0075 0 0 0</pose>
           <geometry><box><size>0.25 0.90 0.015</size></box></geometry>
           <material><ambient>0.85 0.55 0.15 1</ambient><diffuse>0.90 0.60 0.20 1</diffuse></material>
         </visual>
 
         <collision name="step2_col">
-          <pose>3.375 0.0 0.005 0 0 0</pose>
+          <pose>3.575 0.0 0.005 0 0 0</pose>
           <geometry><box><size>0.25 0.90 0.050</size></box></geometry>
           <surface>
             <friction><ode><mu>0.85</mu><mu2>0.85</mu2></ode></friction>
@@ -158,13 +158,13 @@
           </surface>
         </collision>
         <visual name="step2_vis">
-          <pose>3.375 0.0 0.015 0 0 0</pose>
+          <pose>3.575 0.0 0.015 0 0 0</pose>
           <geometry><box><size>0.25 0.90 0.030</size></box></geometry>
           <material><ambient>0.80 0.45 0.12 1</ambient><diffuse>0.85 0.50 0.15 1</diffuse></material>
         </visual>
 
         <collision name="step3_top_col">
-          <pose>3.65 0.0 0.011 0 0 0</pose>
+          <pose>3.85 0.0 0.011 0 0 0</pose>
           <geometry><box><size>0.30 0.90 0.062</size></box></geometry>
           <surface>
             <friction><ode><mu>0.85</mu><mu2>0.85</mu2></ode></friction>
@@ -172,13 +172,13 @@
           </surface>
         </collision>
         <visual name="step3_top_vis">
-          <pose>3.65 0.0 0.021 0 0 0</pose>
+          <pose>3.85 0.0 0.021 0 0 0</pose>
           <geometry><box><size>0.30 0.90 0.042</size></box></geometry>
           <material><ambient>0.75 0.35 0.10 1</ambient><diffuse>0.80 0.40 0.12 1</diffuse></material>
         </visual>
 
         <collision name="step4_down_col">
-          <pose>3.925 0.0 0.0 0 0 0</pose>
+          <pose>4.125 0.0 0.0 0 0 0</pose>
           <geometry><box><size>0.25 0.90 0.040</size></box></geometry>
           <surface>
             <friction><ode><mu>0.85</mu><mu2>0.85</mu2></ode></friction>
@@ -186,7 +186,7 @@
           </surface>
         </collision>
         <visual name="step4_down_vis">
-          <pose>3.925 0.0 0.010 0 0 0</pose>
+          <pose>4.125 0.0 0.010 0 0 0</pose>
           <geometry><box><size>0.25 0.90 0.020</size></box></geometry>
           <material><ambient>0.85 0.55 0.15 1</ambient><diffuse>0.90 0.60 0.20 1</diffuse></material>
         </visual>
@@ -198,7 +198,7 @@
       <static>true</static>
       <link name="link">
         <collision name="stone1_col">
-          <pose>4.45 -0.20 -0.002 0 0 0.15</pose>
+          <pose>4.65 -0.20 -0.002 0 0 0.15</pose>
           <geometry><box><size>0.24 0.34 0.036</size></box></geometry>
           <surface>
             <friction><ode><mu>0.85</mu><mu2>0.85</mu2></ode></friction>
@@ -206,13 +206,13 @@
           </surface>
         </collision>
         <visual name="stone1_vis">
-          <pose>4.45 -0.20 0.008 0 0 0.15</pose>
+          <pose>4.65 -0.20 0.008 0 0 0.15</pose>
           <geometry><box><size>0.24 0.34 0.016</size></box></geometry>
           <material><ambient>0.45 0.45 0.50 1</ambient><diffuse>0.55 0.55 0.60 1</diffuse></material>
         </visual>
 
         <collision name="stone2_col">
-          <pose>4.65 0.20 0.003 0 0 -0.20</pose>
+          <pose>4.85 0.20 0.003 0 0 -0.20</pose>
           <geometry><box><size>0.24 0.34 0.046</size></box></geometry>
           <surface>
             <friction><ode><mu>0.85</mu><mu2>0.85</mu2></ode></friction>
@@ -220,13 +220,13 @@
           </surface>
         </collision>
         <visual name="stone2_vis">
-          <pose>4.65 0.20 0.013 0 0 -0.20</pose>
+          <pose>4.85 0.20 0.013 0 0 -0.20</pose>
           <geometry><box><size>0.24 0.34 0.026</size></box></geometry>
           <material><ambient>0.38 0.38 0.42 1</ambient><diffuse>0.48 0.48 0.52 1</diffuse></material>
         </visual>
 
         <collision name="stone3_col">
-          <pose>4.92 -0.15 0.005 0 0 0.05</pose>
+          <pose>5.12 -0.15 0.005 0 0 0.05</pose>
           <geometry><box><size>0.22 0.32 0.050</size></box></geometry>
           <surface>
             <friction><ode><mu>0.85</mu><mu2>0.85</mu2></ode></friction>
@@ -234,13 +234,13 @@
           </surface>
         </collision>
         <visual name="stone3_vis">
-          <pose>4.92 -0.15 0.015 0 0 0.05</pose>
+          <pose>5.12 -0.15 0.015 0 0 0.05</pose>
           <geometry><box><size>0.22 0.32 0.030</size></box></geometry>
           <material><ambient>0.32 0.32 0.36 1</ambient><diffuse>0.42 0.42 0.46 1</diffuse></material>
         </visual>
 
         <collision name="stone4_col">
-          <pose>5.15 0.23 -0.003 0 0 0.25</pose>
+          <pose>5.35 0.23 -0.003 0 0 0.25</pose>
           <geometry><box><size>0.25 0.34 0.034</size></box></geometry>
           <surface>
             <friction><ode><mu>0.85</mu><mu2>0.85</mu2></ode></friction>
@@ -248,13 +248,13 @@
           </surface>
         </collision>
         <visual name="stone4_vis">
-          <pose>5.15 0.23 0.007 0 0 0.25</pose>
+          <pose>5.35 0.23 0.007 0 0 0.25</pose>
           <geometry><box><size>0.25 0.34 0.014</size></box></geometry>
           <material><ambient>0.48 0.48 0.52 1</ambient><diffuse>0.58 0.58 0.62 1</diffuse></material>
         </visual>
 
         <collision name="stone5_col">
-          <pose>5.42 -0.21 0.001 0 0 -0.10</pose>
+          <pose>5.62 -0.21 0.001 0 0 -0.10</pose>
           <geometry><box><size>0.26 0.35 0.042</size></box></geometry>
           <surface>
             <friction><ode><mu>0.85</mu><mu2>0.85</mu2></ode></friction>
@@ -262,7 +262,7 @@
           </surface>
         </collision>
         <visual name="stone5_vis">
-          <pose>5.42 -0.21 0.011 0 0 -0.10</pose>
+          <pose>5.62 -0.21 0.011 0 0 -0.10</pose>
           <geometry><box><size>0.26 0.35 0.022</size></box></geometry>
           <material><ambient>0.40 0.40 0.45 1</ambient><diffuse>0.50 0.50 0.55 1</diffuse></material>
         </visual>
@@ -274,7 +274,7 @@
       <static>true</static>
       <link name="link">
         <collision name="entry_pad_col">
-          <pose>6.10 0.0 0.0025 0 0 0</pose>
+          <pose>6.30 0.0 0.0025 0 0 0</pose>
           <geometry><box><size>0.30 0.90 0.045</size></box></geometry>
           <surface>
             <friction><ode><mu>0.85</mu><mu2>0.85</mu2></ode></friction>
@@ -282,13 +282,13 @@
           </surface>
         </collision>
         <visual name="entry_pad_vis">
-          <pose>6.10 0.0 0.0125 0 0 0</pose>
+          <pose>6.30 0.0 0.0125 0 0 0</pose>
           <geometry><box><size>0.30 0.90 0.025</size></box></geometry>
           <material><ambient>0.55 0.25 0.55 1</ambient><diffuse>0.65 0.32 0.65 1</diffuse></material>
         </visual>
 
         <collision name="right_bridge_col">
-          <pose>6.30 -0.225 0.0025 0 0 0</pose>
+          <pose>6.50 -0.225 0.0025 0 0 0</pose>
           <geometry><box><size>0.12 0.45 0.045</size></box></geometry>
           <surface>
             <friction><ode><mu>0.85</mu><mu2>0.85</mu2></ode></friction>
@@ -296,13 +296,13 @@
           </surface>
         </collision>
         <visual name="right_bridge_vis">
-          <pose>6.30 -0.225 0.0125 0 0 0</pose>
+          <pose>6.50 -0.225 0.0125 0 0 0</pose>
           <geometry><box><size>0.12 0.45 0.025</size></box></geometry>
           <material><ambient>0.55 0.25 0.55 1</ambient><diffuse>0.65 0.32 0.65 1</diffuse></material>
         </visual>
 
         <collision name="mid_pad_col">
-          <pose>6.48 0.0 0.0025 0 0 0</pose>
+          <pose>6.68 0.0 0.0025 0 0 0</pose>
           <geometry><box><size>0.26 0.90 0.045</size></box></geometry>
           <surface>
             <friction><ode><mu>0.85</mu><mu2>0.85</mu2></ode></friction>
@@ -310,13 +310,13 @@
           </surface>
         </collision>
         <visual name="mid_pad_vis">
-          <pose>6.48 0.0 0.0125 0 0 0</pose>
+          <pose>6.68 0.0 0.0125 0 0 0</pose>
           <geometry><box><size>0.26 0.90 0.025</size></box></geometry>
           <material><ambient>0.55 0.25 0.55 1</ambient><diffuse>0.65 0.32 0.65 1</diffuse></material>
         </visual>
 
         <collision name="left_bridge_col">
-          <pose>6.66 0.225 0.0025 0 0 0</pose>
+          <pose>6.86 0.225 0.0025 0 0 0</pose>
           <geometry><box><size>0.12 0.45 0.045</size></box></geometry>
           <surface>
             <friction><ode><mu>0.85</mu><mu2>0.85</mu2></ode></friction>
@@ -324,13 +324,13 @@
           </surface>
         </collision>
         <visual name="left_bridge_vis">
-          <pose>6.66 0.225 0.0125 0 0 0</pose>
+          <pose>6.86 0.225 0.0125 0 0 0</pose>
           <geometry><box><size>0.12 0.45 0.025</size></box></geometry>
           <material><ambient>0.55 0.25 0.55 1</ambient><diffuse>0.65 0.32 0.65 1</diffuse></material>
         </visual>
 
         <collision name="exit_pad_col">
-          <pose>6.85 0.0 0.0025 0 0 0</pose>
+          <pose>7.05 0.0 0.0025 0 0 0</pose>
           <geometry><box><size>0.28 0.90 0.045</size></box></geometry>
           <surface>
             <friction><ode><mu>0.85</mu><mu2>0.85</mu2></ode></friction>
@@ -338,7 +338,7 @@
           </surface>
         </collision>
         <visual name="exit_pad_vis">
-          <pose>6.85 0.0 0.0125 0 0 0</pose>
+          <pose>7.05 0.0 0.0125 0 0 0</pose>
           <geometry><box><size>0.28 0.90 0.025</size></box></geometry>
           <material><ambient>0.55 0.25 0.55 1</ambient><diffuse>0.65 0.32 0.65 1</diffuse></material>
         </visual>
@@ -350,7 +350,7 @@
       <static>true</static>
       <link name="link">
         <collision name="beam_entry_col">
-          <pose>7.35 0.0 -0.004 0 0 0</pose>
+          <pose>7.55 0.0 -0.004 0 0 0</pose>
           <geometry><box><size>0.16 0.50 0.032</size></box></geometry>
           <surface>
             <friction><ode><mu>0.85</mu><mu2>0.85</mu2></ode></friction>
@@ -358,13 +358,13 @@
           </surface>
         </collision>
         <visual name="beam_entry_vis">
-          <pose>7.35 0.0 0.006 0 0 0</pose>
+          <pose>7.55 0.0 0.006 0 0 0</pose>
           <geometry><box><size>0.16 0.50 0.012</size></box></geometry>
           <material><ambient>0.75 0.18 0.22 1</ambient><diffuse>0.85 0.22 0.26 1</diffuse></material>
         </visual>
 
         <collision name="beam_main_col">
-          <pose>7.98 0.0 0.0025 0 0 0</pose>
+          <pose>8.18 0.0 0.0025 0 0 0</pose>
           <geometry><box><size>1.10 0.38 0.045</size></box></geometry>
           <surface>
             <friction><ode><mu>0.85</mu><mu2>0.85</mu2></ode></friction>
@@ -372,13 +372,13 @@
           </surface>
         </collision>
         <visual name="beam_main_vis">
-          <pose>7.98 0.0 0.0125 0 0 0</pose>
+          <pose>8.18 0.0 0.0125 0 0 0</pose>
           <geometry><box><size>1.10 0.38 0.025</size></box></geometry>
           <material><ambient>0.68 0.14 0.18 1</ambient><diffuse>0.78 0.18 0.22 1</diffuse></material>
         </visual>
 
         <collision name="beam_exit_col">
-          <pose>8.61 0.0 -0.004 0 0 0</pose>
+          <pose>8.81 0.0 -0.004 0 0 0</pose>
           <geometry><box><size>0.16 0.50 0.032</size></box></geometry>
           <surface>
             <friction><ode><mu>0.85</mu><mu2>0.85</mu2></ode></friction>
@@ -386,7 +386,7 @@
           </surface>
         </collision>
         <visual name="beam_exit_vis">
-          <pose>8.61 0.0 0.006 0 0 0</pose>
+          <pose>8.81 0.0 0.006 0 0 0</pose>
           <geometry><box><size>0.16 0.50 0.012</size></box></geometry>
           <material><ambient>0.75 0.18 0.22 1</ambient><diffuse>0.85 0.22 0.26 1</diffuse></material>
         </visual>

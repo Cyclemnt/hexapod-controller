@@ -37,6 +37,8 @@ void LegLocomotionController::forceStance(const Point3D& stancePositionBodyFrame
     targetFootBodyFrame_ = stancePositionBodyFrame;
     earlyTouchdownTriggered_ = false;
     obstacleReflexTriggered_ = false;
+    sideBlocked_ = false;
+    coxaJamTimer_ = 0.0;
     if (leg_) {
         leg_->setTargetInBodyFrame(stancePositionBodyFrame_);
     }
@@ -57,6 +59,8 @@ void LegLocomotionController::initiateSwing(const Point3D& startPositionNominal,
     swingElapsedTime_ = 0.0;
     earlyTouchdownTriggered_ = false;
     obstacleReflexTriggered_ = false;
+    sideBlocked_ = false;
+    coxaJamTimer_ = 0.0;
 
     trajectoryGen_.reset(startPositionNominal, plannedTouchdownTarget, swingDurationSec);
     targetFootBodyFrame_ = startPositionNominal;
@@ -73,9 +77,26 @@ void LegLocomotionController::update(double dt, const Point3D& measuredFootNomin
         return;
     }
 
+    // Lateral / flank obstacle jam detection via sustained coxa overload + tracking error
+    const auto coxa = leg_->getCoxaJoint();
+    if (coxa) {
+        const double coxaEffort = std::abs(coxa->getPresentEffort());
+        const double coxaErr = std::abs(coxa->getTargetAngle() - coxa->getPresentAngle());
+        if (coxaEffort >= config_.contactConfig.obstacleEffortThreshold &&
+            coxaErr >= config_.contactConfig.trackingErrorThresholdRad) {
+            coxaJamTimer_ += std::max(0.0, dt);
+        } else {
+            coxaJamTimer_ = std::max(0.0, coxaJamTimer_ - 2.0 * std::max(0.0, dt));
+        }
+    }
+    constexpr double kSideBlockDebounceSec = 0.15;
+    sideBlocked_ = (coxaJamTimer_ >= kSideBlockDebounceSec);
+
     switch (state_) {
         case LegState::kStance: {
-            stancePositionBodyFrame_ += stanceVelocity * dt;
+            if (!sideBlocked_) {
+                stancePositionBodyFrame_ += stanceVelocity * dt;
+            }
             targetFootBodyFrame_ = stancePositionBodyFrame_;
             break;
         }
@@ -120,6 +141,18 @@ void LegLocomotionController::update(double dt, const Point3D& measuredFootNomin
 
         case LegState::kReflex: {
             swingElapsedTime_ += dt;
+
+            // If flank obstacle persists even after reflex lift, halt horizontal advance to protect servo
+            if (sideBlocked_) {
+                targetFootBodyFrame_.x = measuredFootNominal.x;
+                targetFootBodyFrame_.y = measuredFootNominal.y;
+                if (swingElapsedTime_ >= trajectoryGen_.getSwingDuration()) {
+                    state_ = LegState::kProbing;
+                } else {
+                    targetFootBodyFrame_.z = trajectoryGen_.evaluate(swingElapsedTime_).position.z;
+                }
+                break;
+            }
 
             // Check for ground contact during reflex descent
             if (swingElapsedTime_ >= trajectoryGen_.getApexTime() &&

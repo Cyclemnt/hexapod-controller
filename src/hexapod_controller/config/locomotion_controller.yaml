@@ -18,7 +18,7 @@
     auto_stand: true                   # Automatically stand up on node startup
 
     # --- Gait Parameters ---
-    gait_type: "tripod"          # Gait pattern: "tripod" (3 stance), "quadruped" (4), "wave" (5)
+    gait_type: "wave"          # Gait pattern: "tripod" (3 stance), "quadruped" (4), "wave" (5)
     cycle_period_sec: 1.0        # Full gait cycle duration (stance + swing) per leg (s)
     max_step_radius: 0.035       # Max horizontal half-stroke from neutral foot (0.035 m = 70 mm full step)
     step_height: 0.030           # Foot lift clearance height above ground during swing (m)

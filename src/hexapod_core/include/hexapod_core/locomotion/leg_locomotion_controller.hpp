@@ -63,6 +63,7 @@ public:
 
     [[nodiscard]] bool hasEarlyTouchdownOccurred() const noexcept { return earlyTouchdownTriggered_; }
     [[nodiscard]] bool hasObstacleReflexOccurred() const noexcept { return obstacleReflexTriggered_; }
+    [[nodiscard]] bool isSideBlocked() const noexcept { return sideBlocked_; }
 
 private:
     uint8_t legId_{0};
@@ -79,6 +80,8 @@ private:
 
     bool earlyTouchdownTriggered_{false};
     bool obstacleReflexTriggered_{false};
+    bool sideBlocked_{false};
+    double coxaJamTimer_{0.0};
 };
 
 }  // namespace hexapod::core
