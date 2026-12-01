@@ -16,6 +16,13 @@ install(DIRECTORY
   FILES_MATCHING PATTERN "*.py" PATTERN "*.yaml" PATTERN "*.rviz"
 )
 
+# Install Python teleop executable
+install(PROGRAMS
+  scripts/teleop_keyboard.py
+  DESTINATION lib/${PROJECT_NAME}
+  RENAME teleop_keyboard
+)
+
 if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)
   set(ament_cmake_copyright_FOUND TRUE)
