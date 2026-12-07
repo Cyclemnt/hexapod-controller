@@ -6,7 +6,7 @@ read_timeout_ms: 12
 half_duplex_echo: "auto"
 
 # Safety thresholds (LiPo & thermal protection)
-min_voltage_v: 6.5       # 6.5 V for 2S LiPo; set 9.6 V for 3S LiPo
+min_voltage_v: 9.6       # 9.6 V for 3S LiPo; set 6.5 V for 2S LiPo
 max_temperature_c: 70    # Maximum allowed servo temperature (deg C)
 fault_debounce_count: 3  # Consecutive faulty readings before tripping safety
 shutdown_on_fault: true  # Cut torque on all 18 servos when safety trips
