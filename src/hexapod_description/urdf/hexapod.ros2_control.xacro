@@ -1,28 +1,41 @@
 <?xml version="1.0"?>
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro">
 
-  <xacro:macro name="hexapod_ros2_control" params="name">
+  <xacro:macro name="hexapod_ros2_control"
+               params="name use_sim:=true serial_port:=/dev/ttyAMA0 baud_rate:=1000000 max_torque_nm:=3.0 read_timeout_ms:=12 half_duplex_echo:=auto">
     <ros2_control name="${name}" type="system">
       <hardware>
-        <plugin>gz_ros2_control/GazeboSimSystem</plugin>
-        <!-- For real hardware, replace with your custom Feetech hardware interface:
-        <plugin>feetech_sts3215_hardware/STS3215HardwareInterface</plugin>
-        -->
+        <xacro:if value="${use_sim}">
+          <plugin>gz_ros2_control/GazeboSimSystem</plugin>
+        </xacro:if>
+        <xacro:unless value="${use_sim}">
+          <plugin>hexapod_hardware/HexapodSystemHardware</plugin>
+          <param name="serial_port">${serial_port}</param>
+          <param name="baud_rate">${baud_rate}</param>
+          <param name="max_torque_nm">${max_torque_nm}</param>
+          <param name="read_timeout_ms">${read_timeout_ms}</param>
+          <param name="half_duplex_echo">${half_duplex_echo}</param>
+        </xacro:unless>
       </hardware>
 
-      <xacro:macro name="leg_joint_control" params="joint_name">
+      <xacro:macro name="leg_joint_control" params="joint_name servo_id zero_offset:=0.0 direction:=1">
         <joint name="${joint_name}">
           <command_interface name="position"/>
           <state_interface name="position"/>
           <state_interface name="velocity"/>
           <state_interface name="effort"/>
+          <xacro:unless value="${use_sim}">
+            <param name="id">${servo_id}</param>
+            <param name="zero_offset">${zero_offset}</param>
+            <param name="direction">${direction}</param>
+          </xacro:unless>
         </joint>
       </xacro:macro>
 
       <xacro:macro name="leg_control" params="leg_num">
-        <xacro:leg_joint_control joint_name="leg_${leg_num}_coxa_joint"/>
-        <xacro:leg_joint_control joint_name="leg_${leg_num}_femur_joint"/>
-        <xacro:leg_joint_control joint_name="leg_${leg_num}_tibia_joint"/>
+        <xacro:leg_joint_control joint_name="leg_${leg_num}_coxa_joint"  servo_id="${leg_num * 3 + 0}"/>
+        <xacro:leg_joint_control joint_name="leg_${leg_num}_femur_joint" servo_id="${leg_num * 3 + 1}"/>
+        <xacro:leg_joint_control joint_name="leg_${leg_num}_tibia_joint" servo_id="${leg_num * 3 + 2}"/>
       </xacro:macro>
 
       <xacro:leg_control leg_num="0"/>

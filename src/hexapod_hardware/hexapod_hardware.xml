@@ -1,0 +1,9 @@
+<library path="hexapod_hardware">
+  <class name="hexapod_hardware/HexapodSystemHardware"
+         type="hexapod::hardware::HexapodSystemHardware"
+         base_class_type="hardware_interface::SystemInterface">
+    <description>
+      ROS 2 Control SystemInterface for the 18-DOF Feetech ST3215 Hexapod.
+    </description>
+  </class>
+</library>

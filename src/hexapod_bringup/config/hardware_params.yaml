@@ -1,0 +1,27 @@
+# Hardware configuration for Feetech ST3215 servos (Protocol 0, 18 DOF)
+serial_port: "/dev/ttyAMA0"
+baud_rate: 1000000
+max_torque_nm: 3.0
+read_timeout_ms: 12
+half_duplex_echo: "auto"
+
+# Joint-to-servo mapping (leg_0 = IDs 0,1,2 ... leg_5 = IDs 15,16,17)
+joints:
+  leg_0_coxa_joint:  { id: 0,  zero_offset: 0.0, direction: 1 }
+  leg_0_femur_joint: { id: 1,  zero_offset: 0.0, direction: 1 }
+  leg_0_tibia_joint: { id: 2,  zero_offset: 0.0, direction: 1 }
+  leg_1_coxa_joint:  { id: 3,  zero_offset: 0.0, direction: 1 }
+  leg_1_femur_joint: { id: 4,  zero_offset: 0.0, direction: 1 }
+  leg_1_tibia_joint: { id: 5,  zero_offset: 0.0, direction: 1 }
+  leg_2_coxa_joint:  { id: 6,  zero_offset: 0.0, direction: 1 }
+  leg_2_femur_joint: { id: 7,  zero_offset: 0.0, direction: 1 }
+  leg_2_tibia_joint: { id: 8,  zero_offset: 0.0, direction: 1 }
+  leg_3_coxa_joint:  { id: 9,  zero_offset: 0.0, direction: 1 }
+  leg_3_femur_joint: { id: 10, zero_offset: 0.0, direction: 1 }
+  leg_3_tibia_joint: { id: 11, zero_offset: 0.0, direction: 1 }
+  leg_4_coxa_joint:  { id: 12, zero_offset: 0.0, direction: 1 }
+  leg_4_femur_joint: { id: 13, zero_offset: 0.0, direction: 1 }
+  leg_4_tibia_joint: { id: 14, zero_offset: 0.0, direction: 1 }
+  leg_5_coxa_joint:  { id: 15, zero_offset: 0.0, direction: 1 }
+  leg_5_femur_joint: { id: 16, zero_offset: 0.0, direction: 1 }
+  leg_5_tibia_joint: { id: 17, zero_offset: 0.0, direction: 1 }

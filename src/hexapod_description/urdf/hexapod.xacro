@@ -1,6 +1,14 @@
 <?xml version="1.0"?>
 <robot name="hexapod" xmlns:xacro="http://www.ros.org/wiki/xacro">
 
+  <!-- Launch/Xacro arguments for simulation vs real hardware -->
+  <xacro:arg name="use_sim" default="true" />
+  <xacro:arg name="serial_port" default="/dev/ttyAMA0" />
+  <xacro:arg name="baud_rate" default="1000000" />
+  <xacro:arg name="max_torque_nm" default="3.0" />
+  <xacro:arg name="read_timeout_ms" default="12" />
+  <xacro:arg name="half_duplex_echo" default="auto" />
+
   <!-- Include modular components -->
   <xacro:include filename="$(find hexapod_description)/urdf/materials.xacro" />
   <xacro:include filename="$(find hexapod_description)/urdf/hexapod.ros2_control.xacro" />
@@ -264,6 +272,13 @@
   <xacro:hexapod_leg index="5" yaw="${-pi / 6.0}"/>
 
   <!-- ros2_control configuration -->
-  <xacro:hexapod_ros2_control name="hexapod_hardware"/>
+  <xacro:hexapod_ros2_control
+    name="hexapod_hardware"
+    use_sim="$(arg use_sim)"
+    serial_port="$(arg serial_port)"
+    baud_rate="$(arg baud_rate)"
+    max_torque_nm="$(arg max_torque_nm)"
+    read_timeout_ms="$(arg read_timeout_ms)"
+    half_duplex_echo="$(arg half_duplex_echo)"/>
 
 </robot>

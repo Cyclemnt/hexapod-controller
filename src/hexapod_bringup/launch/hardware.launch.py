@@ -1,0 +1,147 @@
+import os
+
+from ament_index_python.packages import get_package_share_directory
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, TimerAction
+from launch.substitutions import Command, FindExecutable, LaunchConfiguration
+from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
+
+
+def generate_launch_description():
+    pkg_hexapod_bringup = get_package_share_directory('hexapod_bringup')
+    pkg_hexapod_description = get_package_share_directory('hexapod_description')
+    pkg_hexapod_controller = get_package_share_directory('hexapod_controller')
+
+    default_hardware_params = os.path.join(
+        pkg_hexapod_bringup, 'config', 'hardware_params.yaml'
+    )
+
+    # Launch Arguments
+    hardware_params_arg = DeclareLaunchArgument(
+        name='hardware_params_file',
+        default_value=default_hardware_params,
+        description='Path to hardware_params.yaml for ST3215 servo mapping and offsets'
+    )
+    hardware_params_file = LaunchConfiguration('hardware_params_file')
+
+    serial_port_arg = DeclareLaunchArgument(
+        name='serial_port',
+        default_value='/dev/ttyAMA0',
+        description='Serial device for Feetech ST3215 bus'
+    )
+    serial_port = LaunchConfiguration('serial_port')
+
+    use_imu_arg = DeclareLaunchArgument(
+        name='use_imu',
+        default_value='true',
+        description='Whether IMU feedback is enabled'
+    )
+    use_imu = LaunchConfiguration('use_imu')
+
+    auto_stand_arg = DeclareLaunchArgument(
+        name='auto_stand',
+        default_value='true',
+        description='Automatically stand up on locomotion node startup'
+    )
+    auto_stand = LaunchConfiguration('auto_stand')
+
+    gait_type_arg = DeclareLaunchArgument(
+        name='gait_type',
+        default_value='tripod',
+        description='Gait pattern: tripod, quadruped, or wave'
+    )
+    gait_type = LaunchConfiguration('gait_type')
+
+    # Robot Description (Xacro with use_sim:=false)
+    xacro_file = os.path.join(pkg_hexapod_description, 'urdf', 'hexapod.xacro')
+    robot_description_content = Command([
+        FindExecutable(name='xacro'),
+        ' ', xacro_file,
+        ' use_sim:=false',
+        ' hardware_params_file:=', hardware_params_file,
+        ' serial_port:=', serial_port,
+    ])
+    robot_description = {
+        'robot_description': ParameterValue(robot_description_content, value_type=str)
+    }
+
+    controllers_file = os.path.join(
+        pkg_hexapod_description, 'config', 'hexapod_controllers.yaml'
+    )
+    locomotion_config_file = os.path.join(
+        pkg_hexapod_controller, 'config', 'locomotion_controller.yaml'
+    )
+
+    robot_state_publisher = Node(
+        package='robot_state_publisher',
+        executable='robot_state_publisher',
+        name='robot_state_publisher',
+        output='screen',
+        parameters=[robot_description, {'use_sim_time': False}],
+    )
+
+    ros2_control_node = Node(
+        package='controller_manager',
+        executable='ros2_control_node',
+        parameters=[robot_description, controllers_file, {'use_sim_time': False}],
+        output='screen',
+    )
+
+    load_joint_state_broadcaster = TimerAction(
+        period=1.5,
+        actions=[
+            Node(
+                package='controller_manager',
+                executable='spawner',
+                arguments=['joint_state_broadcaster', '--param-file', controllers_file],
+                output='screen',
+            )
+        ]
+    )
+
+    load_forward_position_controller = TimerAction(
+        period=2.5,
+        actions=[
+            Node(
+                package='controller_manager',
+                executable='spawner',
+                arguments=['forward_position_controller', '--param-file', controllers_file],
+                output='screen',
+            )
+        ]
+    )
+
+    locomotion_node = TimerAction(
+        period=3.5,
+        actions=[
+            Node(
+                package='hexapod_controller',
+                executable='locomotion_engine_node',
+                name='locomotion_engine_node',
+                output='screen',
+                parameters=[
+                    locomotion_config_file,
+                    {
+                        'use_sim_time': False,
+                        'auto_stand': auto_stand,
+                        'gait_type': gait_type,
+                        'use_imu': use_imu,
+                    },
+                ],
+            )
+        ]
+    )
+
+    return LaunchDescription([
+        hardware_params_arg,
+        serial_port_arg,
+        use_imu_arg,
+        auto_stand_arg,
+        gait_type_arg,
+        robot_state_publisher,
+        ros2_control_node,
+        load_joint_state_broadcaster,
+        load_forward_position_controller,
+        locomotion_node,
+    ])
