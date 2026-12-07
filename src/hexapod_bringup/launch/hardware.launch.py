@@ -3,6 +3,7 @@ import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, TimerAction
+from launch.conditions import IfCondition
 from launch.substitutions import Command, FindExecutable, LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
@@ -27,7 +28,7 @@ def generate_launch_description():
 
     serial_port_arg = DeclareLaunchArgument(
         name='serial_port',
-        default_value='/dev/ttyAMA0',
+        default_value='',
         description='Serial device for Feetech ST3215 bus'
     )
     serial_port = LaunchConfiguration('serial_port')
@@ -112,6 +113,22 @@ def generate_launch_description():
         ]
     )
 
+    bno055_imu_node = Node(
+        condition=IfCondition(use_imu),
+        package='hexapod_hardware',
+        executable='bno055_imu_node',
+        name='bno055_imu_node',
+        output='screen',
+        parameters=[{
+            'use_sim_time': False,
+            'i2c_device': '/dev/i2c-1',
+            'i2c_address': 0x28,
+            'frame_id': 'base_link',
+            'publish_rate_hz': 100.0,
+            'mount_rpy_deg': [0.0, 0.0, 0.0],
+        }],
+    )
+
     locomotion_node = TimerAction(
         period=3.5,
         actions=[
@@ -141,6 +158,7 @@ def generate_launch_description():
         gait_type_arg,
         robot_state_publisher,
         ros2_control_node,
+        bno055_imu_node,
         load_joint_state_broadcaster,
         load_forward_position_controller,
         locomotion_node,
