@@ -165,7 +165,7 @@ def main() -> None:
                 target_ticks = deg_to_ticks(angle_deg)
                 print(f"Envoi : {angle_deg:+.2f}° -> {target_ticks} ticks")
                 packet_handler.write1ByteTxRx(port_handler, servo_id, ADDR_TORQUE_ENABLE, 1)
-                _, comm_res, err = packet_handler.write2ByteTxRx(
+                comm_res, err = packet_handler.write2ByteTxRx(
                     port_handler, servo_id, ADDR_GOAL_POSITION, target_ticks
                 )
                 if comm_res != COMM_SUCCESS:
