@@ -8,6 +8,7 @@
   <xacro:arg name="max_torque_nm" default="3.0" />
   <xacro:arg name="read_timeout_ms" default="12" />
   <xacro:arg name="half_duplex_echo" default="auto" />
+  <xacro:arg name="hardware_params_file" default="" />
 
   <!-- Include modular components -->
   <xacro:include filename="$(find hexapod_description)/urdf/materials.xacro" />
@@ -279,6 +280,7 @@
     baud_rate="$(arg baud_rate)"
     max_torque_nm="$(arg max_torque_nm)"
     read_timeout_ms="$(arg read_timeout_ms)"
-    half_duplex_echo="$(arg half_duplex_echo)"/>
+    half_duplex_echo="$(arg half_duplex_echo)"
+    hardware_params_file="$(arg hardware_params_file)"/>
 
 </robot>

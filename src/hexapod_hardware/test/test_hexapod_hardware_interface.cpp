@@ -59,6 +59,12 @@ public:
                 lastTorqueWritten_[id] = data[6];
             }
             queueStatusPacket(id, 0, {});
+        } else if (data.size() >= 8 && data[4] == Sts3215Protocol::kInstRead &&
+                   data[5] == Sts3215Protocol::kRegPresentVoltage) {
+            const uint8_t id = data[2];
+            const std::array<uint8_t, 4> healthPayload{
+                voltageRaw_[id], tempRaw_[id], 0U, errorRaw_[id]};
+            queueStatusPacket(id, 0, healthPayload);
         } else if (data.size() >= 6 && data[4] == Sts3215Protocol::kInstSyncWrite) {
             lastSyncWriteFrame_.assign(data.begin(), data.end());
         }
@@ -87,6 +93,13 @@ public:
 
     bool open_{false};
     std::array<uint16_t, 18> initialTicks_{};
+    std::array<uint8_t, 18> voltageRaw_{
+        74, 74, 74, 74, 74, 74, 74, 74, 74,
+        74, 74, 74, 74, 74, 74, 74, 74, 74};
+    std::array<uint8_t, 18> tempRaw_{
+        35, 35, 35, 35, 35, 35, 35, 35, 35,
+        35, 35, 35, 35, 35, 35, 35, 35, 35};
+    std::array<uint8_t, 18> errorRaw_{};
     std::array<uint8_t, 18> lastTorqueWritten_{};
     std::vector<std::vector<uint8_t>> txLog_{};
     std::vector<uint8_t> lastSyncWriteFrame_{};
@@ -195,6 +208,69 @@ TEST(HexapodHardwareInterfaceTest, FullLifecycleZeroJumpClampingAndTorqueOff) {
     // 6. on_cleanup -> closes serial port
     ASSERT_EQ(hw.on_cleanup(inactive), hardware_interface::CallbackReturn::SUCCESS);
     EXPECT_FALSE(mockPort->isOpen());
+}
+
+TEST(HexapodHardwareInterfaceTest, RoundRobinHealthAndDebounceSafetyTrip) {
+    auto mockPort = std::make_shared<MockHardwareSerialPort>();
+    for (size_t i = 0; i < 18; ++i) {
+        mockPort->initialTicks_[i] = 2048U;
+        mockPort->voltageRaw_[i] = 74U;  // 7.4V healthy
+        mockPort->tempRaw_[i] = 35U;     // 35C healthy
+        mockPort->errorRaw_[i] = 0U;
+    }
+
+    HexapodSystemHardware hw(mockPort);
+    auto info = makeTestHardwareInfo();
+    info.hardware_parameters["min_voltage_v"] = "6.5";
+    info.hardware_parameters["max_temperature_c"] = "70";
+    info.hardware_parameters["fault_debounce_count"] = "3";
+    info.hardware_parameters["shutdown_on_fault"] = "true";
+
+    hardware_interface::HardwareComponentInterfaceParams initParams;
+    initParams.hardware_info = info;
+    ASSERT_EQ(hw.on_init(initParams), hardware_interface::CallbackReturn::SUCCESS);
+
+    rclcpp_lifecycle::State unconfigured;
+    ASSERT_EQ(hw.on_configure(unconfigured), hardware_interface::CallbackReturn::SUCCESS);
+    rclcpp_lifecycle::State inactive;
+    ASSERT_EQ(hw.on_activate(inactive), hardware_interface::CallbackReturn::SUCCESS);
+
+    const rclcpp::Time now(0, 0, RCL_STEADY_TIME);
+    const rclcpp::Duration period = rclcpp::Duration::from_seconds(0.01);
+
+    // 1. Full 18-cycle round-robin scan updates all 18 servo health records
+    for (size_t step = 0; step < 18; ++step) {
+        EXPECT_EQ(hw.getTelemetryIndex(), step);
+        ASSERT_EQ(hw.read(now, period), hardware_interface::return_type::OK);
+        EXPECT_TRUE(hw.getServoHealth(step).valid);
+        EXPECT_NEAR(hw.getServoHealth(step).voltageVolts, 7.4, 1e-6);
+    }
+    EXPECT_EQ(hw.getTelemetryIndex(), 0U);
+    EXPECT_FALSE(hw.isSafetyTripped());
+
+    // 2. Debounce filtering: 1 and 2 consecutive under-voltage reads must NOT trip safety
+    mockPort->voltageRaw_[0] = 60U;  // 6.0V < 6.5V
+    mockPort->voltageRaw_[1] = 60U;
+    mockPort->voltageRaw_[2] = 60U;
+
+    ASSERT_EQ(hw.read(now, period), hardware_interface::return_type::OK);  // fault 1 (servo 0)
+    EXPECT_FALSE(hw.isSafetyTripped());
+    ASSERT_EQ(hw.read(now, period), hardware_interface::return_type::OK);  // fault 2 (servo 1)
+    EXPECT_FALSE(hw.isSafetyTripped());
+
+    // Write still works before 3rd fault
+    ASSERT_EQ(hw.write(now, period), hardware_interface::return_type::OK);
+    for (size_t i = 0; i < 18; ++i) {
+        EXPECT_EQ(mockPort->lastTorqueWritten_[i], 1U);
+    }
+
+    // 3rd consecutive fault trips safety and write() cuts torque on all 18 servos
+    ASSERT_EQ(hw.read(now, period), hardware_interface::return_type::OK);  // fault 3 (servo 2)
+    EXPECT_TRUE(hw.isSafetyTripped());
+    ASSERT_EQ(hw.write(now, period), hardware_interface::return_type::OK);
+    for (size_t i = 0; i < 18; ++i) {
+        EXPECT_EQ(mockPort->lastTorqueWritten_[i], 0U);
+    }
 }
 
 }  // namespace

@@ -299,5 +299,35 @@ TEST(Sts3215BusTest, HalfDuplexEchoAutoDetectionAndStripping) {
     EXPECT_TRUE(mock->rxQueue_.empty());
 }
 
+TEST(Sts3215BusTest, ReadServoHealthWithAndWithoutEcho) {
+    auto mock = std::make_shared<MockSerialPort>();
+    Sts3215Bus bus(mock, 3.0, 5);
+
+    // 1. Without half-duplex echo: 7.4V (74), 42C, reserved=0, hardwareError=0x04
+    const std::array<uint8_t, 4> healthPayload{74, 42, 0, 0x04};
+    mock->queueStatusPacket(3, 0, healthPayload);
+
+    ServoHealth health{};
+    ASSERT_TRUE(bus.readServoHealth(3, health));
+    EXPECT_TRUE(health.valid);
+    EXPECT_NEAR(health.voltageVolts, 7.4, 1e-6);
+    EXPECT_EQ(health.temperatureCelsius, 42U);
+    EXPECT_EQ(health.hardwareErrorFlags, 0x04U);
+
+    // 2. With half-duplex TX->RX echo: 11.8V (118), 68C, hardwareError=0x00
+    mock->echoTx_ = true;
+    bus.setHalfDuplexEcho(true);
+    const std::array<uint8_t, 4> healthPayload2{118, 68, 0, 0x00};
+    mock->queueStatusPacket(7, 0, healthPayload2);
+
+    ServoHealth health2{};
+    ASSERT_TRUE(bus.readServoHealth(7, health2));
+    EXPECT_TRUE(health2.valid);
+    EXPECT_NEAR(health2.voltageVolts, 11.8, 1e-6);
+    EXPECT_EQ(health2.temperatureCelsius, 68U);
+    EXPECT_EQ(health2.hardwareErrorFlags, 0x00U);
+    EXPECT_TRUE(mock->rxQueue_.empty());
+}
+
 }  // namespace
 }  // namespace hexapod::hardware

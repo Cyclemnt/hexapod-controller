@@ -13,6 +13,8 @@ find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(rclcpp_lifecycle REQUIRED)
 find_package(sensor_msgs REQUIRED)
+find_package(diagnostic_msgs REQUIRED)
+find_package(realtime_tools REQUIRED)
 find_package(hardware_interface REQUIRED)
 find_package(pluginlib REQUIRED)
 
@@ -33,6 +35,8 @@ ament_target_dependencies(${PROJECT_NAME}
   rclcpp
   rclcpp_lifecycle
   sensor_msgs
+  diagnostic_msgs
+  realtime_tools
   hardware_interface
   pluginlib
 )
@@ -68,7 +72,7 @@ install(FILES hexapod_hardware.xml
 )
 
 ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)
-ament_export_dependencies(rclcpp rclcpp_lifecycle sensor_msgs hardware_interface pluginlib)
+ament_export_dependencies(rclcpp rclcpp_lifecycle sensor_msgs diagnostic_msgs realtime_tools hardware_interface pluginlib)
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)

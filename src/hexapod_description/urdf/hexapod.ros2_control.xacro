@@ -2,7 +2,32 @@
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro">
 
   <xacro:macro name="hexapod_ros2_control"
-               params="name use_sim:=true serial_port:=/dev/ttyAMA0 baud_rate:=1000000 max_torque_nm:=3.0 read_timeout_ms:=12 half_duplex_echo:=auto">
+               params="name use_sim:=true serial_port:='' baud_rate:=1000000 max_torque_nm:=3.0 read_timeout_ms:=12 half_duplex_echo:=auto min_voltage_v:=6.5 max_temperature_c:=70 fault_debounce_count:=3 shutdown_on_fault:=true hardware_params_file:=''">
+    <xacro:property name="has_hw_yaml" value="${hardware_params_file != ''}"/>
+    <xacro:if value="${has_hw_yaml}">
+      <xacro:property name="hw_cfg" value="${xacro.load_yaml(hardware_params_file)}"/>
+      <xacro:property name="eff_serial_port" value="${serial_port if serial_port != '' else hw_cfg['serial_port']}"/>
+      <xacro:property name="eff_baud_rate" value="${hw_cfg['baud_rate'] if 'baud_rate' in hw_cfg else baud_rate}"/>
+      <xacro:property name="eff_max_torque" value="${hw_cfg['max_torque_nm'] if 'max_torque_nm' in hw_cfg else max_torque_nm}"/>
+      <xacro:property name="eff_read_timeout" value="${hw_cfg['read_timeout_ms'] if 'read_timeout_ms' in hw_cfg else read_timeout_ms}"/>
+      <xacro:property name="eff_half_duplex" value="${hw_cfg['half_duplex_echo'] if 'half_duplex_echo' in hw_cfg else half_duplex_echo}"/>
+      <xacro:property name="eff_min_voltage" value="${hw_cfg['min_voltage_v'] if 'min_voltage_v' in hw_cfg else min_voltage_v}"/>
+      <xacro:property name="eff_max_temp" value="${hw_cfg['max_temperature_c'] if 'max_temperature_c' in hw_cfg else max_temperature_c}"/>
+      <xacro:property name="eff_debounce" value="${hw_cfg['fault_debounce_count'] if 'fault_debounce_count' in hw_cfg else fault_debounce_count}"/>
+      <xacro:property name="eff_shutdown" value="${hw_cfg['shutdown_on_fault'] if 'shutdown_on_fault' in hw_cfg else shutdown_on_fault}"/>
+    </xacro:if>
+    <xacro:unless value="${has_hw_yaml}">
+      <xacro:property name="eff_serial_port" value="${serial_port if serial_port != '' else '/dev/ttyAMA0'}"/>
+      <xacro:property name="eff_baud_rate" value="${baud_rate}"/>
+      <xacro:property name="eff_max_torque" value="${max_torque_nm}"/>
+      <xacro:property name="eff_read_timeout" value="${read_timeout_ms}"/>
+      <xacro:property name="eff_half_duplex" value="${half_duplex_echo}"/>
+      <xacro:property name="eff_min_voltage" value="${min_voltage_v}"/>
+      <xacro:property name="eff_max_temp" value="${max_temperature_c}"/>
+      <xacro:property name="eff_debounce" value="${fault_debounce_count}"/>
+      <xacro:property name="eff_shutdown" value="${shutdown_on_fault}"/>
+    </xacro:unless>
+
     <ros2_control name="${name}" type="system">
       <hardware>
         <xacro:if value="${use_sim}">
@@ -10,32 +35,48 @@
         </xacro:if>
         <xacro:unless value="${use_sim}">
           <plugin>hexapod_hardware/HexapodSystemHardware</plugin>
-          <param name="serial_port">${serial_port}</param>
-          <param name="baud_rate">${baud_rate}</param>
-          <param name="max_torque_nm">${max_torque_nm}</param>
-          <param name="read_timeout_ms">${read_timeout_ms}</param>
-          <param name="half_duplex_echo">${half_duplex_echo}</param>
+          <param name="serial_port">${eff_serial_port}</param>
+          <param name="baud_rate">${eff_baud_rate}</param>
+          <param name="max_torque_nm">${eff_max_torque}</param>
+          <param name="read_timeout_ms">${eff_read_timeout}</param>
+          <param name="half_duplex_echo">${eff_half_duplex}</param>
+          <param name="min_voltage_v">${eff_min_voltage}</param>
+          <param name="max_temperature_c">${eff_max_temp}</param>
+          <param name="fault_debounce_count">${eff_debounce}</param>
+          <param name="shutdown_on_fault">${eff_shutdown}</param>
         </xacro:unless>
       </hardware>
 
-      <xacro:macro name="leg_joint_control" params="joint_name servo_id zero_offset:=0.0 direction:=1">
+      <xacro:macro name="leg_joint_control" params="joint_name default_id">
+        <xacro:if value="${has_hw_yaml}">
+          <xacro:property name="j_cfg" value="${hw_cfg['joints'][joint_name]}"/>
+          <xacro:property name="eff_id" value="${j_cfg['id']}"/>
+          <xacro:property name="eff_offset" value="${j_cfg['zero_offset'] if 'zero_offset' in j_cfg else 0.0}"/>
+          <xacro:property name="eff_dir" value="${j_cfg['direction'] if 'direction' in j_cfg else 1}"/>
+        </xacro:if>
+        <xacro:unless value="${has_hw_yaml}">
+          <xacro:property name="eff_id" value="${default_id}"/>
+          <xacro:property name="eff_offset" value="0.0"/>
+          <xacro:property name="eff_dir" value="1"/>
+        </xacro:unless>
+
         <joint name="${joint_name}">
           <command_interface name="position"/>
           <state_interface name="position"/>
           <state_interface name="velocity"/>
           <state_interface name="effort"/>
           <xacro:unless value="${use_sim}">
-            <param name="id">${servo_id}</param>
-            <param name="zero_offset">${zero_offset}</param>
-            <param name="direction">${direction}</param>
+            <param name="id">${eff_id}</param>
+            <param name="zero_offset">${eff_offset}</param>
+            <param name="direction">${eff_dir}</param>
           </xacro:unless>
         </joint>
       </xacro:macro>
 
       <xacro:macro name="leg_control" params="leg_num">
-        <xacro:leg_joint_control joint_name="leg_${leg_num}_coxa_joint"  servo_id="${leg_num * 3 + 0}"/>
-        <xacro:leg_joint_control joint_name="leg_${leg_num}_femur_joint" servo_id="${leg_num * 3 + 1}"/>
-        <xacro:leg_joint_control joint_name="leg_${leg_num}_tibia_joint" servo_id="${leg_num * 3 + 2}"/>
+        <xacro:leg_joint_control joint_name="leg_${leg_num}_coxa_joint"  default_id="${leg_num * 3 + 0}"/>
+        <xacro:leg_joint_control joint_name="leg_${leg_num}_femur_joint" default_id="${leg_num * 3 + 1}"/>
+        <xacro:leg_joint_control joint_name="leg_${leg_num}_tibia_joint" default_id="${leg_num * 3 + 2}"/>
       </xacro:macro>
 
       <xacro:leg_control leg_num="0"/>

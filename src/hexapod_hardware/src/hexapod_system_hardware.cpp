@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <string>
 
 #include "hardware_interface/types/hardware_interface_type_values.hpp"
@@ -59,6 +60,22 @@ hardware_interface::CallbackReturn HexapodSystemHardware::on_init(
         it != info_.hardware_parameters.end()) {
         halfDuplexEchoMode_ = it->second;
     }
+    if (const auto it = info_.hardware_parameters.find("min_voltage_v");
+        it != info_.hardware_parameters.end()) {
+        minVoltageV_ = std::stod(it->second);
+    }
+    if (const auto it = info_.hardware_parameters.find("max_temperature_c");
+        it != info_.hardware_parameters.end()) {
+        maxTemperatureC_ = static_cast<uint8_t>(std::stoul(it->second));
+    }
+    if (const auto it = info_.hardware_parameters.find("fault_debounce_count");
+        it != info_.hardware_parameters.end()) {
+        faultDebounceCount_ = std::max<uint32_t>(1U, static_cast<uint32_t>(std::stoul(it->second)));
+    }
+    if (const auto it = info_.hardware_parameters.find("shutdown_on_fault");
+        it != info_.hardware_parameters.end()) {
+        shutdownOnFault_ = (it->second == "true" || it->second == "1");
+    }
 
     for (size_t i = 0; i < kNumJoints; ++i) {
         const auto& joint = info_.joints[i];
@@ -102,14 +119,16 @@ hardware_interface::CallbackReturn HexapodSystemHardware::on_init(
         hwStatesPos_[i] = 0.0;
         hwStatesVel_[i] = 0.0;
         hwStatesEff_[i] = 0.0;
+        healthStates_[i] = ServoHealth{};
     }
 
     if (!serialPort_) {
         serialPort_ = std::make_shared<PosixSerialPort>();
     }
 
-    RCLCPP_INFO(logger_, "HexapodSystemHardware initialized (port: %s, baud: %u, max_torque: %.2f Nm).",
-                serialPortName_.c_str(), baudRate_, maxTorqueNm_);
+    RCLCPP_INFO(logger_,
+                "HexapodSystemHardware initialized (port: %s, baud: %u, minV: %.1fV, maxT: %uC, debounce: %u).",
+                serialPortName_.c_str(), baudRate_, minVoltageV_, maxTemperatureC_, faultDebounceCount_);
     return hardware_interface::CallbackReturn::SUCCESS;
 }
 
@@ -131,7 +150,30 @@ hardware_interface::CallbackReturn HexapodSystemHardware::on_configure(
     } else if (halfDuplexEchoMode_ == "false" || halfDuplexEchoMode_ == "0") {
         bus_->setHalfDuplexEcho(false);
     }
-    
+
+    if (rclcpp::ok() && !diagNode_) {
+        diagNode_ = std::make_shared<rclcpp::Node>("hexapod_hardware_diagnostics");
+        auto pub = diagNode_->create_publisher<diagnostic_msgs::msg::DiagnosticArray>(
+            "/hexapod/hardware_status", 10);
+        diagPublisher_ = std::make_shared<realtime_tools::RealtimePublisher<diagnostic_msgs::msg::DiagnosticArray>>(pub);
+
+        // Pre-allocate diagnostic structure so read() performs zero dynamic allocations
+        diagnostic_msgs::msg::DiagnosticStatus status;
+        status.name = "hexapod_servos";
+        status.hardware_id = serialPortName_;
+        status.values.resize(6);
+        status.values[0].key = "min_voltage_v";
+        status.values[1].key = "avg_voltage_v";
+        status.values[2].key = "max_temperature_c";
+        status.values[3].key = "max_temp_servo_id";
+        status.values[4].key = "hardware_error_mask";
+        status.values[5].key = "safety_tripped";
+        for (auto& kv : status.values) {
+            kv.value.reserve(32);
+        }
+        diagPublisher_->msg_.status.push_back(std::move(status));
+    }
+
     RCLCPP_INFO(logger_, "Serial port '%s' opened and Sts3215Bus configured.", serialPortName_.c_str());
     return hardware_interface::CallbackReturn::SUCCESS;
 }
@@ -147,6 +189,8 @@ hardware_interface::CallbackReturn HexapodSystemHardware::on_cleanup(
     if (serialPort_ && serialPort_->isOpen()) {
         serialPort_->close();
     }
+    diagPublisher_.reset();
+    diagNode_.reset();
     return hardware_interface::CallbackReturn::SUCCESS;
 }
 
@@ -155,6 +199,13 @@ hardware_interface::CallbackReturn HexapodSystemHardware::on_activate(
     if (!bus_) {
         return hardware_interface::CallbackReturn::ERROR;
     }
+
+    safetyTripped_.store(false, std::memory_order_release);
+    torqueCutApplied_ = false;
+    voltageDebounceCounter_ = 0;
+    servoFaultCounters_.fill(0);
+    telemetryIndex_ = 0;
+    lastDiagPublishTime_ = steadyClock_->now();
 
     // 1. Read real servo positions before enabling torque (zero jump)
     if (!bus_->syncReadJointStates(jointConfigs_, feedbackScratch_)) {
@@ -167,6 +218,7 @@ hardware_interface::CallbackReturn HexapodSystemHardware::on_activate(
         hwStatesVel_[i] = feedbackScratch_[i].velocityRadPerSec;
         hwStatesEff_[i] = feedbackScratch_[i].effortNm;
         hwCommands_[i] = hwStatesPos_[i];
+        healthStates_[i] = ServoHealth{};
     }
 
     // 2. Configure motion profile (Accel=0, GoalTime=0, GoalSpeed=0) and enable torque
@@ -218,6 +270,70 @@ std::vector<hardware_interface::CommandInterface> HexapodSystemHardware::export_
     return commandInterfaces;
 }
 
+void HexapodSystemHardware::publishDiagnosticsIfDue() {
+    if (!diagPublisher_) {
+        return;
+    }
+
+    const rclcpp::Time now = steadyClock_->now();
+    if ((now - lastDiagPublishTime_).seconds() < 0.5) {
+        return;
+    }
+    lastDiagPublishTime_ = now;
+
+    double minV = 99.0;
+    double sumV = 0.0;
+    size_t validCount = 0;
+    uint8_t maxT = 0;
+    uint8_t maxTId = 0;
+    uint8_t errMask = 0;
+
+    for (size_t i = 0; i < kNumJoints; ++i) {
+        const auto& h = healthStates_[i];
+        if (!h.valid) {
+            continue;
+        }
+        ++validCount;
+        minV = std::min(minV, h.voltageVolts);
+        sumV += h.voltageVolts;
+        if (h.temperatureCelsius >= maxT) {
+            maxT = h.temperatureCelsius;
+            maxTId = servoIdsScratch_[i];
+        }
+        errMask |= h.hardwareErrorFlags;
+    }
+
+    const double avgV = (validCount > 0) ? (sumV / static_cast<double>(validCount)) : 0.0;
+    if (validCount == 0) {
+        minV = 0.0;
+    }
+
+    if (diagPublisher_->trylock()) {
+        auto& msg = diagPublisher_->msg_;
+        msg.header.stamp = now;
+        auto& st = msg.status[0];
+        const bool tripped = safetyTripped_.load(std::memory_order_acquire);
+        st.level = tripped ? diagnostic_msgs::msg::DiagnosticStatus::ERROR
+                           : diagnostic_msgs::msg::DiagnosticStatus::OK;
+        st.message = tripped ? "Safety tripped" : "OK";
+
+        char buf[32];
+        std::snprintf(buf, sizeof(buf), "%.2f", minV);
+        st.values[0].value.assign(buf);
+        std::snprintf(buf, sizeof(buf), "%.2f", avgV);
+        st.values[1].value.assign(buf);
+        std::snprintf(buf, sizeof(buf), "%u", maxT);
+        st.values[2].value.assign(buf);
+        std::snprintf(buf, sizeof(buf), "%u", maxTId);
+        st.values[3].value.assign(buf);
+        std::snprintf(buf, sizeof(buf), "0x%02X", errMask);
+        st.values[4].value.assign(buf);
+        st.values[5].value.assign(tripped ? "true" : "false");
+
+        diagPublisher_->unlockAndPublish();
+    }
+}
+
 hardware_interface::return_type HexapodSystemHardware::read(
     const rclcpp::Time& /*time*/, const rclcpp::Duration& /*period*/) {
     if (!bus_) {
@@ -239,6 +355,30 @@ hardware_interface::return_type HexapodSystemHardware::read(
             "Transient serial read error during syncReadJointStates (partial feedback kept).");
     }
 
+    // Round-robin health telemetry: 1 servo per RT cycle (~100 us at 1 Mbps)
+    const uint8_t targetId = servoIdsScratch_[telemetryIndex_];
+    ServoHealth& health = healthStates_[telemetryIndex_];
+    if (bus_->readServoHealth(targetId, health) && health.valid) {
+        const bool underVoltage = (health.voltageVolts < minVoltageV_);
+        const bool servoFault = (health.temperatureCelsius > maxTemperatureC_) ||
+                                (health.hardwareErrorFlags != 0U);
+
+        voltageDebounceCounter_ = underVoltage ? (voltageDebounceCounter_ + 1U) : 0U;
+        servoFaultCounters_[telemetryIndex_] =
+            servoFault ? (servoFaultCounters_[telemetryIndex_] + 1U) : 0U;
+
+        if (voltageDebounceCounter_ >= faultDebounceCount_ ||
+            servoFaultCounters_[telemetryIndex_] >= faultDebounceCount_) {
+            lastFaultServoId_ = targetId;
+            lastFaultVoltageV_ = health.voltageVolts;
+            lastFaultTempC_ = health.temperatureCelsius;
+            lastFaultErrMask_ = health.hardwareErrorFlags;
+            safetyTripped_.store(true, std::memory_order_release);
+        }
+    }
+    telemetryIndex_ = (telemetryIndex_ + 1U) % kNumJoints;
+
+    publishDiagnosticsIfDue();
     return hardware_interface::return_type::OK;
 }
 
@@ -246,6 +386,20 @@ hardware_interface::return_type HexapodSystemHardware::write(
     const rclcpp::Time& /*time*/, const rclcpp::Duration& /*period*/) {
     if (!bus_) {
         return hardware_interface::return_type::ERROR;
+    }
+
+    if (safetyTripped_.load(std::memory_order_acquire) && shutdownOnFault_) {
+        if (!torqueCutApplied_) {
+            for (size_t i = 0; i < kNumJoints; ++i) {
+                (void)bus_->setTorqueEnable(servoIdsScratch_[i], false);
+            }
+            torqueCutApplied_ = true;
+        }
+        RCLCPP_ERROR_THROTTLE(
+            logger_, *steadyClock_, 2000,
+            "SAFETY TRIPPED on servo ID %u (voltage=%.1fV, temp=%uC, err=0x%02X): torque disabled!",
+            lastFaultServoId_, lastFaultVoltageV_, lastFaultTempC_, lastFaultErrMask_);
+        return hardware_interface::return_type::OK;
     }
 
     for (size_t i = 0; i < kNumJoints; ++i) {

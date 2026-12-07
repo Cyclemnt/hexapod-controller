@@ -12,6 +12,8 @@
   <depend>rclcpp</depend>
   <depend>rclcpp_lifecycle</depend>
   <depend>sensor_msgs</depend>
+  <depend>diagnostic_msgs</depend>
+  <depend>realtime_tools</depend>
   <depend>ros2_control</depend>
   <depend>hardware_interface</depend>
   <depend>pluginlib</depend>

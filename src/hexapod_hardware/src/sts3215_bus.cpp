@@ -343,6 +343,21 @@ bool Sts3215Bus::syncReadJointStates(std::span<const ServoJointConfig> joints,
     return allOk;
 }
 
+bool Sts3215Bus::readServoHealth(uint8_t id, ServoHealth& outHealth) {
+    outHealth = ServoHealth{};
+    std::array<uint8_t, Sts3215Protocol::kHealthBlockLength> params{};
+    if (!readBytes(id, Sts3215Protocol::kRegPresentVoltage,
+                   Sts3215Protocol::kHealthBlockLength, params)) {
+        return false;
+    }
+
+    outHealth.voltageVolts = static_cast<double>(params[0]) * 0.1;
+    outHealth.temperatureCelsius = params[1];
+    outHealth.hardwareErrorFlags = params[3];
+    outHealth.valid = true;
+    return true;
+}
+
 uint16_t Sts3215Bus::jointRadToTicks(double jointRad, const ServoJointConfig& cfg) noexcept {
     const double dir = (cfg.direction >= 0) ? 1.0 : -1.0;
     return Sts3215Protocol::radToTicks(cfg.zeroOffsetRad + dir * jointRad);

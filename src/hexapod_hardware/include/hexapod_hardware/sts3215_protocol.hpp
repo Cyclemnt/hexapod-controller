@@ -30,8 +30,12 @@ public:
     static constexpr uint8_t kRegPresentPosition = 56; // 0x38 (2 bytes, LE)
     static constexpr uint8_t kRegPresentSpeed = 58;    // 0x3A (2 bytes, LE, bit 15 = sign)
     static constexpr uint8_t kRegPresentLoad = 60;     // 0x3C (2 bytes, LE, bit 10 = sign)
+    static constexpr uint8_t kRegPresentVoltage = 62;     // 0x3E (1 byte, 0.1 V)
+    static constexpr uint8_t kRegPresentTemperature = 63; // 0x3F (1 byte, 1 deg C)
+    static constexpr uint8_t kRegHardwareError = 65;      // 0x41 (1 byte, bitmask)
 
     static constexpr uint8_t kFeedbackBlockLength = 6; // Contiguous bytes 56..61
+    static constexpr uint8_t kHealthBlockLength = 4;   // Contiguous bytes 62..65
 
     static constexpr int32_t kZeroTicks = 2048;
     static constexpr int32_t kMaxTicks = 4095;

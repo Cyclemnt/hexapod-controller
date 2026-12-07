@@ -32,6 +32,13 @@ struct JointFeedback {
     bool valid{false};
 };
 
+struct ServoHealth {
+    double voltageVolts{0.0};
+    uint8_t temperatureCelsius{0};
+    uint8_t hardwareErrorFlags{0};
+    bool valid{false};
+};
+
 // High-level Feetech ST3215 bus driver with pre-allocated TX/RX buffers (zero dynamic allocation on hot path).
 class Sts3215Bus {
 public:
@@ -68,6 +75,9 @@ public:
     // Reads and converts joint positions (rad), velocities (rad/s), and efforts (Nm).
     [[nodiscard]] bool syncReadJointStates(std::span<const ServoJointConfig> joints,
                                            std::span<JointFeedback> outJointStates);
+
+    // Reads contiguous 4-byte health block (registers 62..65) with half-duplex echo handling.
+    [[nodiscard]] bool readServoHealth(uint8_t id, ServoHealth& outHealth);
 
     // Joint-level conversion helpers
     [[nodiscard]] static uint16_t jointRadToTicks(double jointRad, const ServoJointConfig& cfg) noexcept;

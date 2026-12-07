@@ -2,11 +2,13 @@
 #define HEXAPOD_HARDWARE_HEXAPOD_SYSTEM_HARDWARE_HPP_
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
 
+#include "diagnostic_msgs/msg/diagnostic_array.hpp"
 #include "hardware_interface/handle.hpp"
 #include "hardware_interface/hardware_info.hpp"
 #include "hardware_interface/system_interface.hpp"
@@ -15,6 +17,7 @@
 #include "hexapod_hardware/sts3215_bus.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "rclcpp_lifecycle/state.hpp"
+#include "realtime_tools/realtime_publisher.hpp"
 
 namespace hexapod::hardware {
 
@@ -56,9 +59,17 @@ public:
     void setSerialPort(std::shared_ptr<ISerialPort> serialPort) noexcept;
     [[nodiscard]] const std::array<double, kNumJoints>& getCommands() const noexcept { return hwCommands_; }
     [[nodiscard]] const std::array<double, kNumJoints>& getPositions() const noexcept { return hwStatesPos_; }
+    [[nodiscard]] bool isSafetyTripped() const noexcept {
+        return safetyTripped_.load(std::memory_order_acquire);
+    }
+    [[nodiscard]] const ServoHealth& getServoHealth(size_t idx) const noexcept {
+        return healthStates_.at(idx);
+    }
+    [[nodiscard]] size_t getTelemetryIndex() const noexcept { return telemetryIndex_; }
 
 private:
     static void getJointLimits(const std::string& jointName, double& lower, double& upper) noexcept;
+    void publishDiagnosticsIfDue();
 
     std::shared_ptr<ISerialPort> serialPort_{};
     std::unique_ptr<Sts3215Bus> bus_{};
@@ -68,6 +79,12 @@ private:
     double maxTorqueNm_{Sts3215Protocol::kDefaultMaxTorqueNm};
     uint32_t readTimeoutMs_{12};
     std::string halfDuplexEchoMode_{"auto"};
+
+    // Safety thresholds & debounce
+    double minVoltageV_{6.5};
+    uint8_t maxTemperatureC_{70};
+    uint32_t faultDebounceCount_{3};
+    bool shutdownOnFault_{true};
 
     std::array<ServoJointConfig, kNumJoints> jointConfigs_{};
     std::array<double, kNumJoints> lowerLimits_{};
@@ -83,8 +100,24 @@ private:
     std::array<uint8_t, kNumJoints> servoIdsScratch_{};
     std::array<uint16_t, kNumJoints> goalTicksScratch_{};
 
+    // Round-robin health telemetry & safety trip state
+    std::array<ServoHealth, kNumJoints> healthStates_{};
+    std::array<uint32_t, kNumJoints> servoFaultCounters_{};
+    size_t telemetryIndex_{0};
+    uint32_t voltageDebounceCounter_{0};
+    std::atomic<bool> safetyTripped_{false};
+    bool torqueCutApplied_{false};
+    uint8_t lastFaultServoId_{0};
+    double lastFaultVoltageV_{0.0};
+    uint8_t lastFaultTempC_{0};
+    uint8_t lastFaultErrMask_{0};
+
     rclcpp::Logger logger_{rclcpp::get_logger("HexapodSystemHardware")};
     rclcpp::Clock::SharedPtr steadyClock_{std::make_shared<rclcpp::Clock>(RCL_STEADY_TIME)};
+
+    rclcpp::Node::SharedPtr diagNode_{};
+    std::shared_ptr<realtime_tools::RealtimePublisher<diagnostic_msgs::msg::DiagnosticArray>> diagPublisher_{};
+    rclcpp::Time lastDiagPublishTime_{0, 0, RCL_STEADY_TIME};
 };
 
 }  // namespace hexapod::hardware
