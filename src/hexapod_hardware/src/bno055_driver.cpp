@@ -59,6 +59,12 @@ bool Bno055Driver::initialize() {
         return false;
     }
 
+    // 3b. Axis remap: flip X and Z, keep Y (180 deg rotation around Y)
+    if (!i2cBus_->writeRegister(kRegAxisMapConfig, kAxisMapConfigDefault) ||
+        !i2cBus_->writeRegister(kRegAxisMapSign, kAxisMapSignFlipXZ)) {
+        return false;
+    }
+
     // 4. Switch to 9-DOF NDOF fusion mode
     if (!i2cBus_->writeRegister(kRegOprMode, kModeNdof)) {
         return false;

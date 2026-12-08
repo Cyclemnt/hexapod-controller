@@ -2,7 +2,7 @@
 serial_port: "/dev/ttyAMA0"
 baud_rate: 1000000
 max_torque_nm: 3.0
-read_timeout_ms: 12
+read_timeout_ms: 6
 half_duplex_echo: "auto"
 
 # Safety thresholds (LiPo & thermal protection)

@@ -53,10 +53,15 @@ public:
     static constexpr uint8_t kRegOprMode = 0x3D;      // 1 byte
     static constexpr uint8_t kRegPwrMode = 0x3E;      // 1 byte
 
+    static constexpr uint8_t kRegAxisMapConfig = 0x41;  // 1 byte (axis assignment)
+    static constexpr uint8_t kRegAxisMapSign = 0x42;    // 1 byte (axis signs)
+
     static constexpr uint8_t kModeConfig = 0x00;
     static constexpr uint8_t kModeNdof = 0x0C;
     static constexpr uint8_t kPwrNormal = 0x00;
     static constexpr uint8_t kUnitSelDefault = 0x00;
+    static constexpr uint8_t kAxisMapConfigDefault = 0x24;  // X->X, Y->Y, Z->Z
+    static constexpr uint8_t kAxisMapSignFlipXZ = 0x05;     // -X, +Y, -Z (180 deg around Y)
 
     explicit Bno055Driver(std::shared_ptr<II2cBus> i2cBus, uint32_t modeSwitchDelayMs = 25) noexcept;
 
