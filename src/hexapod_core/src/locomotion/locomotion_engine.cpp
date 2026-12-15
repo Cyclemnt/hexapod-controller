@@ -1,5 +1,6 @@
 #include "hexapod_core/locomotion/locomotion_engine.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <numbers>
@@ -21,8 +22,11 @@ LocomotionEngine::LocomotionEngine(std::array<std::shared_ptr<ILeg>, 6> legs,
     for (size_t i = 0; i < 6; ++i) {
         legControllers_.emplace_back(static_cast<uint8_t>(i), legs_[i], config.legConfig);
     }
+    state_ = LocomotionState::kSitting;
+    isTransitioning_ = false;
+    transitionToStanding_ = false;
+    transitionProgress_ = 0.0;
     initNominalFeet();
-    requestStanding();
 }
 
 std::unique_ptr<LocomotionEngine> LocomotionEngine::createDefault(const LocomotionEngineConfig& config) {
@@ -51,10 +55,17 @@ void LocomotionEngine::initNominalFeet() noexcept {
         if (!legs_[i]) {
             continue;
         }
-        const Point3D nominalLegFrame{config_.stanceRadius, 0.0, config_.targetStandingHeight};
+        const double mountZ = legs_[i]->getMounting().originBodyFrame.z;
+        const Point3D nominalLegFrame{config_.stanceRadius, 0.0, config_.targetStandingHeight - mountZ};
         nominalFeetInBody_[i] = legs_[i]->getMounting().getTransform().transformPoint(nominalLegFrame);
-        lastGroundFeetNominal_[i] = nominalFeetInBody_[i];
-        legControllers_[i].forceStance(nominalFeetInBody_[i]);
+
+        Point3D initialPos = nominalFeetInBody_[i];
+        if (state_ == LocomotionState::kSitting) {
+            initialPos.z += (config_.sittingHeight - config_.targetStandingHeight);
+        }
+
+        lastGroundFeetNominal_[i] = initialPos;
+        legControllers_[i].forceStance(initialPos);
     }
 }
 
@@ -323,6 +334,10 @@ void LocomotionEngine::updateLocomotion(double dt) noexcept {
         return target;
     };
 
+    const bool probingEnabled =
+        (config_.legConfig.swingConfig.maxProbingDistance > 1e-6 &&
+         config_.legConfig.swingConfig.probeVelocity > 1e-6);
+
     for (size_t i = 0; i < 6; ++i) {
         const Point3D measuredNominal = legs_[i]
             ? previousEffPose_.applyBodyFk(legs_[i]->getCurrentFootInBodyFrame())
@@ -330,10 +345,17 @@ void LocomotionEngine::updateLocomotion(double dt) noexcept {
 
         const Point3D plannedTouchdown = computeTerrainAwareTarget(i);
 
+        if (!probingEnabled && gaitScheduler_.hasTouchdownOccurred(i) && !legControllers_[i].isStance()) {
+            legControllers_[i].forceStance(plannedTouchdown);
+        }
+
         const bool allowLegLiftoff = !isCmdZero || legNeedsCentering[i];
         if (allowLegLiftoff && gaitScheduler_.hasLiftoffOccurred(i)) {
             const Point3D startNominal = legControllers_[i].getStancePositionBodyFrame();
             legControllers_[i].initiateSwing(startNominal, plannedTouchdown, gaitScheduler_.getSwingDuration());
+            if (isCmdZero && legNeedsCentering[i]) {
+                stopCenteringSteps_[i] = 1;
+            }
         }
 
         const Point3D vStance = gaitScheduler_.calculateStanceVelocity(activeLinVel, activeAngVel,

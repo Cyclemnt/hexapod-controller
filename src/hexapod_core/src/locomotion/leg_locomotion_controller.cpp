@@ -92,6 +92,10 @@ void LegLocomotionController::update(double dt, const Point3D& measuredFootNomin
     constexpr double kSideBlockDebounceSec = 0.15;
     sideBlocked_ = (coxaJamTimer_ >= kSideBlockDebounceSec);
 
+    const bool probingEnabled =
+        (config_.swingConfig.maxProbingDistance > 1e-6 &&
+         config_.swingConfig.probeVelocity > 1e-6);
+
     switch (state_) {
         case LegState::kStance: {
             if (!sideBlocked_) {
@@ -131,6 +135,12 @@ void LegLocomotionController::update(double dt, const Point3D& measuredFootNomin
 
             // 3. Check for completion of nominal swing without ground contact
             if (swingElapsedTime_ >= trajectoryGen_.getSwingDuration()) {
+                if (!probingEnabled) {
+                    state_ = LegState::kStance;
+                    stancePositionBodyFrame_ = plannedTouchdownTarget;
+                    targetFootBodyFrame_ = stancePositionBodyFrame_;
+                    break;
+                }
                 state_ = LegState::kProbing;
             }
 
@@ -147,7 +157,13 @@ void LegLocomotionController::update(double dt, const Point3D& measuredFootNomin
                 targetFootBodyFrame_.x = measuredFootNominal.x;
                 targetFootBodyFrame_.y = measuredFootNominal.y;
                 if (swingElapsedTime_ >= trajectoryGen_.getSwingDuration()) {
-                    state_ = LegState::kProbing;
+                    if (!probingEnabled) {
+                        state_ = LegState::kStance;
+                        stancePositionBodyFrame_ = measuredFootNominal;
+                        targetFootBodyFrame_ = stancePositionBodyFrame_;
+                    } else {
+                        state_ = LegState::kProbing;
+                    }
                 } else {
                     targetFootBodyFrame_.z = trajectoryGen_.evaluate(swingElapsedTime_).position.z;
                 }
@@ -165,6 +181,12 @@ void LegLocomotionController::update(double dt, const Point3D& measuredFootNomin
             }
 
             if (swingElapsedTime_ >= trajectoryGen_.getSwingDuration()) {
+                if (!probingEnabled) {
+                    state_ = LegState::kStance;
+                    stancePositionBodyFrame_ = plannedTouchdownTarget;
+                    targetFootBodyFrame_ = stancePositionBodyFrame_;
+                    break;
+                }
                 state_ = LegState::kProbing;
             }
 
@@ -185,12 +207,14 @@ void LegLocomotionController::update(double dt, const Point3D& measuredFootNomin
                 break;
             }
 
-            // Safety limit on probing depth
-            const double maxProbeTime = trajectoryGen_.getSwingDuration() +
-                config_.swingConfig.maxProbingDistance / config_.swingConfig.probeVelocity;
+            // Safety limit on probing depth (guarded against zero probeVelocity)
+            const double extraProbeTime = (config_.swingConfig.probeVelocity > 1e-6)
+                ? (config_.swingConfig.maxProbingDistance / config_.swingConfig.probeVelocity)
+                : 0.0;
+            const double maxProbeTime = trajectoryGen_.getSwingDuration() + extraProbeTime;
             if (swingElapsedTime_ >= maxProbeTime) {
                 state_ = LegState::kStance;
-                stancePositionBodyFrame_ = measuredFootNominal;
+                stancePositionBodyFrame_ = (extraProbeTime > 0.0) ? measuredFootNominal : plannedTouchdownTarget;
                 targetFootBodyFrame_ = stancePositionBodyFrame_;
                 break;
             }

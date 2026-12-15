@@ -45,16 +45,18 @@ hexapod_description/
 ├── config/
 │   ├── display.rviz            # RViz2 visualization setup
 │   ├── gazebo.rviz             # RViz2 setup for Gazebo
-│   ├── hexapod_controllers.yaml # ros2_control configuration (joint_trajectory_controller)
-│   └── ros_gz_bridge_gazebo.yaml # Bridge config (/clock and /joint_states)
+│   ├── hexapod_controllers.yaml # ros2_control configuration (JointGroupPositionController)
+│   └── ros_gz_bridge_gazebo.yaml # Bridge config (/clock and /imu/data)
 ├── launch/
 │   ├── display.launch.py       # Robot State Publisher + RViz2 + Joint GUI sliders
 │   └── gazebo.launch.py        # Gazebo Sim + RSP + Bridge + Auto Controller Spawners
-├── meshes/                     # 37 clean, snake_case STL files
+├── meshes/                     # 5 shared STL meshes (base_link, coxa, femur, tibia, st3215)
+├── worlds/
+│   └── hexapod_terrain.sdf     # Gazebo terrain test world (flat, 12 deg ramp, step, ditch)
 └── urdf/
-    ├── hexapod.xacro           # Main robot description (links, joints, limits, footprint)
-    ├── hexapod.gazebo          # Gazebo Sim plugins & physical properties
-    ├── hexapod.ros2_control.xacro # ros2_control interfaces (18 joints)
+    ├── hexapod.xacro           # Main robot description (links, joints, limits, use_sim arg)
+    ├── hexapod.gazebo          # Gazebo Sim plugins, IMU sensor & physical properties
+    ├── hexapod.ros2_control.xacro # ros2_control interfaces (GazeboSimSystem / HexapodSystemHardware)
     └── materials.xacro         # RViz color definitions
 ```
 
