@@ -1,6 +1,7 @@
 #include "hexapod_controller/locomotion_engine_node.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <numbers>
@@ -50,6 +51,10 @@ void LocomotionEngineNode::initParameters() {
     imuTopic_ = declare_parameter<std::string>("imu_topic", "/imu/data");
     bodyPoseTopic_ = declare_parameter<std::string>("body_pose_topic", "/hexapod/body_pose_cmd");
     bodyTwistTopic_ = declare_parameter<std::string>("body_twist_topic", "/hexapod/body_twist_cmd");
+    odomTopic_ = declare_parameter<std::string>("odom_topic", "/odom");
+    odomFrameId_ = declare_parameter<std::string>("odom_frame_id", "odom");
+    baseFrameId_ = declare_parameter<std::string>("base_frame_id", "base_footprint");
+    publishOdomTf_ = declare_parameter<bool>("publish_odom_tf", true);
     cmdVelTimeoutSec_ = declare_parameter<double>("cmd_vel_timeout_sec", 0.5);
 
     // Stance & posture geometry
@@ -135,6 +140,10 @@ void LocomotionEngineNode::initEngine() {
 
 void LocomotionEngineNode::initInterfaces() {
     commandPublisher_ = create_publisher<std_msgs::msg::Float64MultiArray>(commandTopic_, 10);
+    odomPublisher_ = create_publisher<nav_msgs::msg::Odometry>(odomTopic_, 20);
+    if (publishOdomTf_) {
+        tfBroadcaster_ = std::make_unique<tf2_ros::TransformBroadcaster>(*this);
+    }
 
     cmdVelSubscriber_ = create_subscription<geometry_msgs::msg::Twist>(
         cmdVelTopic_, 10,
@@ -177,10 +186,24 @@ void LocomotionEngineNode::initInterfaces() {
 
 void LocomotionEngineNode::timerCallback() {
     const auto currentTime = now();
-    const double dt = (lastTimerCall_.nanoseconds() > 0)
-                          ? (currentTime - lastTimerCall_).seconds()
-                          : (1.0 / std::max(1.0, controlRateHz_));
+    const bool hasPrevCall = (lastTimerCall_.nanoseconds() > 0);
+    const double rawDt = hasPrevCall
+                             ? (currentTime - lastTimerCall_).seconds()
+                             : (1.0 / std::max(1.0, controlRateHz_));
     lastTimerCall_ = currentTime;
+
+    // Reset odometry if simulation time jumps backward.
+    if (hasPrevCall && rawDt < 0.0) {
+        odometry_.reset();
+    }
+
+    // Update and publish odometry BEFORE engine_->update() so leg stance flags
+    // match the interval that just elapsed.
+    if (hasPrevCall && rawDt > 0.0) {
+        updateAndPublishOdometry(currentTime, rawDt);
+    } else if (!hasPrevCall) {
+        updateAndPublishOdometry(currentTime, 0.0);
+    }
 
     // Safety watchdog: reset velocity commands if cmd_vel stream timed out
     if (hasReceivedCmdVel_) {
@@ -192,7 +215,7 @@ void LocomotionEngineNode::timerCallback() {
     }
 
     // Advance engine update by dt (clamped to realistic bounds to protect kinematics from lag)
-    const double clampedDt = std::clamp(dt, 0.001, 0.100);
+    const double clampedDt = std::clamp(rawDt, 0.001, 0.100);
     engine_->update(clampedDt);
 
     // Collect kinematic target angles for all 6 legs
@@ -208,6 +231,75 @@ void LocomotionEngineNode::timerCallback() {
     commandMsg.data = urdfCommandValues;
     commandPublisher_->publish(commandMsg);
 }
+
+void LocomotionEngineNode::updateAndPublishOdometry(const rclcpp::Time& stamp, double dt) {
+    constexpr uint32_t kAllJointsMask = (1u << 18) - 1u;
+    if (seenJointMask_ != kAllJointsMask) {
+        return;
+    }
+
+    std::array<core::Point3D, 6> feetBodyFrame{};
+    std::array<bool, 6> stanceMask{};
+    for (size_t i = 0; i < 6; ++i) {
+        const auto leg = engine_->getLeg(i);
+        feetBodyFrame[i] = leg ? leg->getCurrentFootInBodyFrame() : core::Point3D{};
+        stanceMask[i] = engine_->getLegController(i).isStance();
+    }
+
+    odometry_.update(dt, feetBodyFrame, stanceMask);
+    const auto& state = odometry_.getState();
+
+    const double halfYaw = 0.5 * state.yaw;
+    const double qz = std::sin(halfYaw);
+    const double qw = std::cos(halfYaw);
+
+    nav_msgs::msg::Odometry odomMsg;
+    odomMsg.header.stamp = stamp;
+    odomMsg.header.frame_id = odomFrameId_;
+    odomMsg.child_frame_id = baseFrameId_;
+
+    odomMsg.pose.pose.position.x = state.x;
+    odomMsg.pose.pose.position.y = state.y;
+    odomMsg.pose.pose.position.z = 0.0;
+    odomMsg.pose.pose.orientation.x = 0.0;
+    odomMsg.pose.pose.orientation.y = 0.0;
+    odomMsg.pose.pose.orientation.z = qz;
+    odomMsg.pose.pose.orientation.w = qw;
+
+    // Placeholder diagonal covariances for downstream EKF fusion (e.g. robot_localization).
+    odomMsg.pose.covariance[0] = 1e-3;
+    odomMsg.pose.covariance[7] = 1e-3;
+    odomMsg.pose.covariance[35] = 1e-2;
+
+    odomMsg.twist.twist.linear.x = state.vx;
+    odomMsg.twist.twist.linear.y = state.vy;
+    odomMsg.twist.twist.linear.z = 0.0;
+    odomMsg.twist.twist.angular.x = 0.0;
+    odomMsg.twist.twist.angular.y = 0.0;
+    odomMsg.twist.twist.angular.z = state.wz;
+
+    odomMsg.twist.covariance[0] = 1e-2;
+    odomMsg.twist.covariance[7] = 1e-2;
+    odomMsg.twist.covariance[35] = 1e-1;
+
+    odomPublisher_->publish(odomMsg);
+
+    if (publishOdomTf_ && tfBroadcaster_) {
+        geometry_msgs::msg::TransformStamped tfMsg;
+        tfMsg.header.stamp = stamp;
+        tfMsg.header.frame_id = odomFrameId_;
+        tfMsg.child_frame_id = baseFrameId_;
+        tfMsg.transform.translation.x = state.x;
+        tfMsg.transform.translation.y = state.y;
+        tfMsg.transform.translation.z = 0.0;
+        tfMsg.transform.rotation.x = 0.0;
+        tfMsg.transform.rotation.y = 0.0;
+        tfMsg.transform.rotation.z = qz;
+        tfMsg.transform.rotation.w = qw;
+        tfBroadcaster_->sendTransform(tfMsg);
+    }
+}
+
 
 void LocomotionEngineNode::cmdVelCallback(const geometry_msgs::msg::Twist::SharedPtr msg) {
     if (!std::isfinite(msg->linear.x) || !std::isfinite(msg->linear.y) || !std::isfinite(msg->angular.z)) {
@@ -259,6 +351,10 @@ void LocomotionEngineNode::jointStatesCallback(const sensor_msgs::msg::JointStat
         auto leg = engine_->getLeg(legIndex);
         if (!leg) {
             continue;
+        }
+
+        if (hasPositions) {
+            seenJointMask_ |= (1u << static_cast<uint32_t>(jointIdx));
         }
 
         switch (jointInLeg) {

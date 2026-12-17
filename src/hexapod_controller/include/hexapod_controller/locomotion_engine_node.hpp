@@ -3,16 +3,21 @@
 
 #include <memory>
 #include <string>
+#include <cstdint>
 
 #include "geometry_msgs/msg/pose.hpp"
+#include "geometry_msgs/msg/transform_stamped.hpp"
 #include "geometry_msgs/msg/twist.hpp"
 #include "hexapod_controller/joint_mapping.hpp"
+#include "hexapod_controller/simple_odometry.hpp"
 #include "hexapod_core/locomotion/locomotion_engine.hpp"
+#include "nav_msgs/msg/odometry.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "sensor_msgs/msg/imu.hpp"
 #include "sensor_msgs/msg/joint_state.hpp"
 #include "std_msgs/msg/float64_multi_array.hpp"
 #include "std_srvs/srv/trigger.hpp"
+#include "tf2_ros/transform_broadcaster.h"
 
 namespace hexapod::controller {
 
@@ -27,8 +32,9 @@ private:
     void initParameters();
     void initEngine();
     void initInterfaces();
-
+ 
     void timerCallback();
+    void updateAndPublishOdometry(const rclcpp::Time& stamp, double dt);
     void cmdVelCallback(const geometry_msgs::msg::Twist::SharedPtr msg);
     void jointStatesCallback(const sensor_msgs::msg::JointState::SharedPtr msg);
     void imuCallback(const sensor_msgs::msg::Imu::SharedPtr msg);
@@ -44,6 +50,8 @@ private:
 
     // ROS communications
     rclcpp::Publisher<std_msgs::msg::Float64MultiArray>::SharedPtr commandPublisher_{};
+    rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odomPublisher_{};
+    std::unique_ptr<tf2_ros::TransformBroadcaster> tfBroadcaster_{};
     rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr cmdVelSubscriber_{};
     rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr jointStatesSubscriber_{};
     rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr imuSubscriber_{};
@@ -64,6 +72,10 @@ private:
     std::string imuTopic_{"/imu/data"};
     std::string bodyPoseTopic_{"/hexapod/body_pose_cmd"};
     std::string bodyTwistTopic_{"/hexapod/body_twist_cmd"};
+    std::string odomTopic_{"/odom"};
+    std::string odomFrameId_{"odom"};
+    std::string baseFrameId_{"base_footprint"};
+    bool publishOdomTf_{true};
 
     double sittingHeight_{-0.060};
     double standingHeight_{-0.100859};
@@ -92,6 +104,8 @@ private:
     std::shared_ptr<core::LocomotionEngine> engine_{};
     UrdfJointMapper jointMapper_{};
     core::BodyPoseCommand currentBodyPose_{};
+    SimpleOdometry odometry_{};
+    uint32_t seenJointMask_{0};
 
     rclcpp::Time lastCmdVelTime_{0, 0, RCL_ROS_TIME};
     rclcpp::Time lastTimerCall_{0, 0, RCL_ROS_TIME};

@@ -15,6 +15,8 @@ find_package(std_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(std_srvs REQUIRED)
 find_package(hexapod_core REQUIRED)
+find_package(nav_msgs REQUIRED)
+find_package(tf2_ros REQUIRED)
 
 add_library(${PROJECT_NAME}_lib
     src/joint_mapping.cpp
@@ -34,6 +36,8 @@ ament_target_dependencies(${PROJECT_NAME}_lib
     sensor_msgs
     std_srvs
     hexapod_core
+    nav_msgs
+    tf2_ros
 )
 
 add_executable(locomotion_engine_node
