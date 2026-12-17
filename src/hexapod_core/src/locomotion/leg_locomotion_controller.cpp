@@ -137,7 +137,7 @@ void LegLocomotionController::update(double dt, const Point3D& measuredFootNomin
             if (swingElapsedTime_ >= trajectoryGen_.getSwingDuration()) {
                 if (!probingEnabled) {
                     state_ = LegState::kStance;
-                    stancePositionBodyFrame_ = plannedTouchdownTarget;
+                    stancePositionBodyFrame_ = trajectoryGen_.getTargetPosition();
                     targetFootBodyFrame_ = stancePositionBodyFrame_;
                     break;
                 }
@@ -183,7 +183,7 @@ void LegLocomotionController::update(double dt, const Point3D& measuredFootNomin
             if (swingElapsedTime_ >= trajectoryGen_.getSwingDuration()) {
                 if (!probingEnabled) {
                     state_ = LegState::kStance;
-                    stancePositionBodyFrame_ = plannedTouchdownTarget;
+                    stancePositionBodyFrame_ = trajectoryGen_.getTargetPosition();
                     targetFootBodyFrame_ = stancePositionBodyFrame_;
                     break;
                 }
@@ -214,7 +214,7 @@ void LegLocomotionController::update(double dt, const Point3D& measuredFootNomin
             const double maxProbeTime = trajectoryGen_.getSwingDuration() + extraProbeTime;
             if (swingElapsedTime_ >= maxProbeTime) {
                 state_ = LegState::kStance;
-                stancePositionBodyFrame_ = (extraProbeTime > 0.0) ? measuredFootNominal : plannedTouchdownTarget;
+                stancePositionBodyFrame_ = (extraProbeTime > 0.0) ? measuredFootNominal : trajectoryGen_.getTargetPosition();
                 targetFootBodyFrame_ = stancePositionBodyFrame_;
                 break;
             }

@@ -25,7 +25,7 @@
 
     # --- Gait Parameters ---
     gait_type: "tripod"          # Gait pattern: "tripod" (3 stance), "quadruped" (4), "wave" (5)
-    cycle_period_sec: 1.0        # Full gait cycle duration (stance + swing) per leg (s)
+    cycle_period_sec: 4.0        # Full gait cycle duration (stance + swing) per leg (s)
     max_step_radius: 0.035       # Max horizontal half-stroke from neutral foot (0.035 m = 70 mm full step)
     step_height: 0.030           # Foot lift clearance height above ground during swing (m)
     probe_velocity: 0.000        # Downward probing velocity at landing to detect ground (m/s)
@@ -40,8 +40,8 @@
 
     # --- Terrain Adaptation & IMU Fusion ---
     imu_weight: 1.00                    # IMU vs support-plane weight (0.0 = pure leg plane, 1.0 = pure IMU)
-    max_tilt_angle_rad: 0.35            # Maximum roll/pitch attitude compensation on slopes (rad, ~20 deg)
-    max_com_shift_m: 0.035              # Maximum horizontal CoM shift on slopes (m)
+    max_tilt_angle_rad: 0.00            # Maximum roll/pitch attitude compensation on slopes (rad, ~20 deg)
+    max_com_shift_m: 0.00              # Maximum horizontal CoM shift on slopes (m)
 
     # --- Kinematics <-> URDF Joint Sign Mapping ---
     joint_mapping:

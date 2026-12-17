@@ -346,7 +346,8 @@ void LocomotionEngine::updateLocomotion(double dt) noexcept {
         const Point3D plannedTouchdown = computeTerrainAwareTarget(i);
 
         if (!probingEnabled && gaitScheduler_.hasTouchdownOccurred(i) && !legControllers_[i].isStance()) {
-            legControllers_[i].forceStance(plannedTouchdown);
+            const Point3D landingPos = legControllers_[i].getTrajectoryGenerator().getTargetPosition();
+            legControllers_[i].forceStance(landingPos);
         }
 
         const bool allowLegLiftoff = !isCmdZero || legNeedsCentering[i];
