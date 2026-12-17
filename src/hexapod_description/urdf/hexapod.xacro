@@ -53,7 +53,7 @@
   <link name="base_link">
     <inertial>
       <origin xyz="0 0 0.002681" rpy="0 0 0"/>
-      <mass value="2.15196"/>
+      <mass value="2.605"/>
       <inertia ixx="3.036e-3" iyy="2.991e-3" izz="5.680e-3" ixy="0.0" ixz="0.0" iyz="0.0"/>
     </inertial>
 
