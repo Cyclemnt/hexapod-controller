@@ -1,3 +1,4 @@
+import time
 from scservo_sdk import COMM_SUCCESS, PacketHandler, PortHandler
 
 DEVICENAME = '/dev/ttyAMA0'
@@ -22,12 +23,53 @@ PARAM_MAP = {
 
 
 def read_pid(packet_handler: PacketHandler, port_handler: PortHandler, servo_id: int) -> tuple[int, int, int] | None:
-    data, comm_res, _ = packet_handler.readTxRx(port_handler, servo_id, ADDR_P_GAIN, 3)
-    if comm_res != COMM_SUCCESS:
-        print(f"  [ID {servo_id:2d}] Erreur lecture : {packet_handler.getTxRxResult(comm_res)}")
-        return None
-    p_val, d_val, i_val = data[0], data[1], data[2]
-    return p_val, i_val, d_val
+    for _ in range(3):
+        data, comm_res, _ = packet_handler.readTxRx(port_handler, servo_id, ADDR_P_GAIN, 3)
+        if comm_res == COMM_SUCCESS and len(data) >= 3:
+            p_val, d_val, i_val = data[0], data[1], data[2]
+            return p_val, i_val, d_val
+        time.sleep(0.01)
+
+    print(f"  [ID {servo_id:2d}] Erreur lecture : {packet_handler.getTxRxResult(comm_res)}")
+    return None
+
+
+def write_eeprom_bytes(
+    packet_handler: PacketHandler,
+    port_handler: PortHandler,
+    servo_id: int,
+    start_addr: int,
+    payload: list[int],
+    label: str,
+) -> bool:
+    for attempt in range(1, 3):
+        # 1. Déverrouiller l'EEPROM (registre 55 -> 0)
+        comm_res, _ = packet_handler.write1ByteTxRx(port_handler, servo_id, ADDR_LOCK, 0)
+        if comm_res != COMM_SUCCESS:
+            time.sleep(0.015)
+            continue
+        time.sleep(0.01)
+
+        # 2. Écrire en EEPROM
+        if len(payload) == 1:
+            comm_res, err = packet_handler.write1ByteTxRx(port_handler, servo_id, start_addr, payload[0])
+        else:
+            comm_res, err = packet_handler.writeTxRx(port_handler, servo_id, start_addr, len(payload), payload)
+
+        # Laisser le temps au contrôleur interne de flasher l'EEPROM
+        time.sleep(0.025)
+
+        # 3. Reverrouiller l'EEPROM (registre 55 -> 1)
+        packet_handler.write1ByteTxRx(port_handler, servo_id, ADDR_LOCK, 1)
+        time.sleep(0.01)
+
+        if comm_res == COMM_SUCCESS and err == 0:
+            return True
+
+        if attempt == 2:
+            print(f"  [ID {servo_id:2d}] Échec écriture {label} : {packet_handler.getTxRxResult(comm_res)} (err={err})")
+
+    return False
 
 
 def write_single_pid(
@@ -38,18 +80,7 @@ def write_single_pid(
     new_value: int,
 ) -> bool:
     label, addr = PARAM_MAP[param_key]
-
-    comm_res, _ = packet_handler.write1ByteTxRx(port_handler, servo_id, ADDR_LOCK, 0)
-    if comm_res != COMM_SUCCESS:
-        print(f"  [ID {servo_id:2d}] Échec déverrouillage EEPROM : {packet_handler.getTxRxResult(comm_res)}")
-        return False
-
-    comm_res, err = packet_handler.write1ByteTxRx(port_handler, servo_id, addr, new_value)
-    write_ok = (comm_res == COMM_SUCCESS and err == 0)
-    if not write_ok:
-        print(f"  [ID {servo_id:2d}] Échec écriture {label} : {packet_handler.getTxRxResult(comm_res)} (err={err})")
-
-    packet_handler.write1ByteTxRx(port_handler, servo_id, ADDR_LOCK, 1)
+    write_ok = write_eeprom_bytes(packet_handler, port_handler, servo_id, addr, [new_value], label)
 
     updated = read_pid(packet_handler, port_handler, servo_id)
     if updated is not None:
@@ -59,19 +90,8 @@ def write_single_pid(
 
 
 def reset_pid(packet_handler: PacketHandler, port_handler: PortHandler, servo_id: int) -> bool:
-    comm_res, _ = packet_handler.write1ByteTxRx(port_handler, servo_id, ADDR_LOCK, 0)
-    if comm_res != COMM_SUCCESS:
-        print(f"  [ID {servo_id:2d}] Échec déverrouillage EEPROM : {packet_handler.getTxRxResult(comm_res)}")
-        return False
-
-    # Écriture contiguë aux adresses 21 (P), 22 (D), 23 (I)
     payload = [DEFAULT_P, DEFAULT_D, DEFAULT_I]
-    comm_res, err = packet_handler.writeTxRx(port_handler, servo_id, ADDR_P_GAIN, len(payload), payload)
-    write_ok = (comm_res == COMM_SUCCESS and err == 0)
-    if not write_ok:
-        print(f"  [ID {servo_id:2d}] Échec reset PID : {packet_handler.getTxRxResult(comm_res)} (err={err})")
-
-    packet_handler.write1ByteTxRx(port_handler, servo_id, ADDR_LOCK, 1)
+    write_ok = write_eeprom_bytes(packet_handler, port_handler, servo_id, ADDR_P_GAIN, payload, "Reset PID")
 
     updated = read_pid(packet_handler, port_handler, servo_id)
     if updated is not None:
