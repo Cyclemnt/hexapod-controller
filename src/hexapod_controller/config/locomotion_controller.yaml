@@ -18,8 +18,8 @@
 
     # --- Base Geometry & Postures ---
     sitting_height: 0.010              # Foot Z height in sitting posture (m)
-    standing_height: -0.100859         # Nominal foot Z height in standing posture (m) (standard is -0.100859)
-    stance_radius: 0.135               # Nominal horizontal radial reach of feet (m)
+    standing_height: -0.102454         # Nominal foot Z height in standing posture (m) (tibia straight -0.102454, tibia 0° -0.100859)
+    stance_radius: 0.135               # Nominal horizontal radial reach of feet (m) (tibia straight 0.135, tibia 0° 0.1545)
     standing_transition_time_sec: 2.5  # Smooth sitting <-> standing transition duration (s)
     auto_stand: true                   # Automatically stand up on node startup
 
