@@ -9,6 +9,9 @@ __pycache__/
 *.pyc
 .venv/
 
+# Generated files
+sts3215_calibration_raw.json
+
 # IDE
 .vscode/
 .idea/
