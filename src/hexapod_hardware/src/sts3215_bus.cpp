@@ -5,10 +5,10 @@
 
 namespace hexapod::hardware {
 
-Sts3215Bus::Sts3215Bus(std::shared_ptr<ISerialPort> serialPort,
+Sts3215Bus::Sts3215Bus(PosixSerialPort& serialPort,
                        double maxTorqueNm,
                        uint32_t timeoutMs) noexcept
-    : serialPort_(std::move(serialPort)),
+    : serialPort_(serialPort),
       maxTorqueNm_(maxTorqueNm),
       timeoutMs_(timeoutMs) {}
 
@@ -16,19 +16,19 @@ bool Sts3215Bus::drainEcho(size_t txLength) {
     if (!halfDuplexEcho_ || txLength == 0 || txLength > rxBuffer_.size()) {
         return true;
     }
-    const size_t nEcho = serialPort_->readBytes(
+    const size_t nEcho = serialPort_.readBytes(
         std::span<uint8_t>(rxBuffer_.data(), txLength), timeoutMs_);
     return nEcho == txLength;
 }
 
 bool Sts3215Bus::sendAndReceiveStatus(uint8_t id, size_t txLength, size_t expectedParamLen,
                                       std::span<uint8_t> outParams) {
-    if (!serialPort_ || !serialPort_->isOpen() || txLength == 0) {
+    if (!serialPort_.isOpen() || txLength == 0) {
         return false;
     }
 
-    serialPort_->flush();
-    if (!serialPort_->writeBytes(std::span<const uint8_t>(txBuffer_.data(), txLength))) {
+    serialPort_.flush();
+    if (!serialPort_.writeBytes(std::span<const uint8_t>(txBuffer_.data(), txLength))) {
         return false;
     }
 
@@ -41,7 +41,7 @@ bool Sts3215Bus::sendAndReceiveStatus(uint8_t id, size_t txLength, size_t expect
         return false;
     }
 
-    const size_t nRead = serialPort_->readBytes(
+    const size_t nRead = serialPort_.readBytes(
         std::span<uint8_t>(rxBuffer_.data(), expectedRxLen), timeoutMs_);
     if (nRead < 6) {
         return false;
@@ -56,7 +56,7 @@ bool Sts3215Bus::sendAndReceiveStatus(uint8_t id, size_t txLength, size_t expect
 }
 
 bool Sts3215Bus::ping(uint8_t id) {
-    if (!serialPort_ || !serialPort_->isOpen()) {
+    if (!serialPort_.isOpen()) {
         return false;
     }
 
@@ -65,8 +65,8 @@ bool Sts3215Bus::ping(uint8_t id) {
         return false;
     }
 
-    serialPort_->flush();
-    if (!serialPort_->writeBytes(std::span<const uint8_t>(txBuffer_.data(), txLen))) {
+    serialPort_.flush();
+    if (!serialPort_.writeBytes(std::span<const uint8_t>(txBuffer_.data(), txLen))) {
         return false;
     }
 
@@ -74,7 +74,7 @@ bool Sts3215Bus::ping(uint8_t id) {
         if (!drainEcho(txLen)) {
             return false;
         }
-        const size_t nRead = serialPort_->readBytes(std::span<uint8_t>(rxBuffer_.data(), 6), timeoutMs_);
+        const size_t nRead = serialPort_.readBytes(std::span<uint8_t>(rxBuffer_.data(), 6), timeoutMs_);
         if (nRead < 6) {
             return false;
         }
@@ -86,7 +86,7 @@ bool Sts3215Bus::ping(uint8_t id) {
     }
 
     // Auto-detect half-duplex TX/RX echo (6-byte echo + 6-byte status = 12 bytes)
-    const size_t nRead = serialPort_->readBytes(std::span<uint8_t>(rxBuffer_.data(), 12), timeoutMs_);
+    const size_t nRead = serialPort_.readBytes(std::span<uint8_t>(rxBuffer_.data(), 12), timeoutMs_);
     if (nRead < 6) {
         return false;
     }
@@ -125,8 +125,8 @@ bool Sts3215Bus::configureMotionProfile(uint8_t id, uint8_t accel, uint16_t goal
 bool Sts3215Bus::writeByte(uint8_t id, uint8_t regAddr, uint8_t value) {
     const size_t txLen = Sts3215Protocol::encodeWriteByte(id, regAddr, value, txBuffer_);
     if (id == Sts3215Protocol::kBroadcastId) {
-        if (!serialPort_ || !serialPort_->isOpen() ||
-            !serialPort_->writeBytes(std::span<const uint8_t>(txBuffer_.data(), txLen))) {
+        if (!serialPort_.isOpen() ||
+            !serialPort_.writeBytes(std::span<const uint8_t>(txBuffer_.data(), txLen))) {
             return false;
         }
         (void)drainEcho(txLen);
@@ -138,8 +138,8 @@ bool Sts3215Bus::writeByte(uint8_t id, uint8_t regAddr, uint8_t value) {
 bool Sts3215Bus::writeWord(uint8_t id, uint8_t regAddr, uint16_t value) {
     const size_t txLen = Sts3215Protocol::encodeWriteWord(id, regAddr, value, txBuffer_);
     if (id == Sts3215Protocol::kBroadcastId) {
-        if (!serialPort_ || !serialPort_->isOpen() ||
-            !serialPort_->writeBytes(std::span<const uint8_t>(txBuffer_.data(), txLen))) {
+        if (!serialPort_.isOpen() ||
+            !serialPort_.writeBytes(std::span<const uint8_t>(txBuffer_.data(), txLen))) {
             return false;
         }
         (void)drainEcho(txLen);
@@ -158,7 +158,7 @@ bool Sts3215Bus::readBytes(uint8_t id, uint8_t regAddr, uint8_t length, std::spa
 
 bool Sts3215Bus::syncWriteGoalPositions(std::span<const uint8_t> servoIds,
                                         std::span<const uint16_t> goalTicks) {
-    if (!serialPort_ || !serialPort_->isOpen()) {
+    if (!serialPort_.isOpen()) {
         return false;
     }
 
@@ -183,7 +183,7 @@ bool Sts3215Bus::syncWriteGoalPositions(std::span<const uint8_t> servoIds,
         return false;
     }
 
-    if (!serialPort_->writeBytes(std::span<const uint8_t>(txBuffer_.data(), txLen))) {
+    if (!serialPort_.writeBytes(std::span<const uint8_t>(txBuffer_.data(), txLen))) {
         return false;
     }
     (void)drainEcho(txLen);
@@ -210,7 +210,7 @@ bool Sts3215Bus::syncWriteJointPositions(std::span<const ServoJointConfig> joint
 
 bool Sts3215Bus::syncReadFeedback(std::span<const uint8_t> servoIds,
                                   std::span<ServoFeedback> outFeedback) {
-    if (!serialPort_ || !serialPort_->isOpen()) {
+    if (!serialPort_.isOpen()) {
         return false;
     }
 
@@ -231,8 +231,8 @@ bool Sts3215Bus::syncReadFeedback(std::span<const uint8_t> servoIds,
         txBuffer_);
 
     if (txLen > 0) {
-        serialPort_->flush();
-        if (serialPort_->writeBytes(std::span<const uint8_t>(txBuffer_.data(), txLen))) {
+        serialPort_.flush();
+        if (serialPort_.writeBytes(std::span<const uint8_t>(txBuffer_.data(), txLen))) {
             const size_t packetLen = 6 + Sts3215Protocol::kFeedbackBlockLength;
             const size_t expectedTotal = n * packetLen;
             const size_t maxRx = std::min(expectedTotal, rxBuffer_.size());
@@ -240,10 +240,10 @@ bool Sts3215Bus::syncReadFeedback(std::span<const uint8_t> servoIds,
             size_t nRead = 0;
             if (halfDuplexEcho_) {
                 if (drainEcho(txLen)) {
-                    nRead = serialPort_->readBytes(std::span<uint8_t>(rxBuffer_.data(), maxRx), timeoutMs_);
+                    nRead = serialPort_.readBytes(std::span<uint8_t>(rxBuffer_.data(), maxRx), timeoutMs_);
                 }
             } else {
-                nRead = serialPort_->readBytes(std::span<uint8_t>(rxBuffer_.data(), maxRx), timeoutMs_);
+                nRead = serialPort_.readBytes(std::span<uint8_t>(rxBuffer_.data(), maxRx), timeoutMs_);
                 // Auto-detect half-duplex TX/RX echo on first SyncRead frame
                 if (nRead >= txLen &&
                     std::equal(txBuffer_.begin(),
@@ -257,7 +257,7 @@ bool Sts3215Bus::syncReadFeedback(std::span<const uint8_t> servoIds,
                                   rxBuffer_.begin());
                     }
                     if (remainingRx < maxRx) {
-                        const size_t extra = serialPort_->readBytes(
+                        const size_t extra = serialPort_.readBytes(
                             std::span<uint8_t>(rxBuffer_.data() + remainingRx, maxRx - remainingRx),
                             timeoutMs_);
                         nRead = remainingRx + extra;

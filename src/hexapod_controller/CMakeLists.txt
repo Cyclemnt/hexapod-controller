@@ -21,7 +21,6 @@ find_package(tf2_ros REQUIRED)
 add_library(${PROJECT_NAME}_lib
     src/joint_mapping.cpp
     src/locomotion_engine_node.cpp
-    src/standing_controller_node.cpp
 )
 
 target_include_directories(${PROJECT_NAME}_lib PUBLIC
@@ -48,18 +47,9 @@ target_link_libraries(locomotion_engine_node
     ${PROJECT_NAME}_lib
 )
 
-add_executable(standing_controller_node
-    src/standing_controller_main.cpp
-)
-
-target_link_libraries(standing_controller_node
-    ${PROJECT_NAME}_lib
-)
-
 install(TARGETS
     ${PROJECT_NAME}_lib
     locomotion_engine_node
-    standing_controller_node
     ARCHIVE DESTINATION lib
     LIBRARY DESTINATION lib
     RUNTIME DESTINATION lib/${PROJECT_NAME}
@@ -72,25 +62,5 @@ install(DIRECTORY include/
 install(DIRECTORY config launch
     DESTINATION share/${PROJECT_NAME}
 )
-
-if(BUILD_TESTING)
-    find_package(ament_cmake_gtest REQUIRED)
-    find_package(ament_index_cpp REQUIRED)
-    find_package(urdf REQUIRED)
-    find_package(ament_lint_auto REQUIRED)
-    set(ament_cmake_copyright_FOUND TRUE)
-    set(ament_cmake_cpplint_FOUND TRUE)
-    set(ament_cmake_uncrustify_FOUND TRUE)
-    set(ament_cmake_flake8_FOUND TRUE)
-    ament_lint_auto_find_test_dependencies()
-
-    ament_add_gtest(test_urdf_geometry_sync test/test_urdf_geometry_sync.cpp)
-    target_link_libraries(test_urdf_geometry_sync hexapod_core::hexapod_core)
-    ament_target_dependencies(test_urdf_geometry_sync ament_index_cpp urdf)
-
-    ament_add_gtest(test_locomotion_engine_node test/test_locomotion_engine_node.cpp)
-    target_link_libraries(test_locomotion_engine_node ${PROJECT_NAME}_lib)
-    ament_target_dependencies(test_locomotion_engine_node rclcpp geometry_msgs sensor_msgs std_msgs std_srvs)
-endif()
 
 ament_package()

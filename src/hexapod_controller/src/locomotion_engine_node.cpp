@@ -51,7 +51,6 @@ LocomotionEngineNode::LocomotionEngineNode(const rclcpp::NodeOptions& options)
 void LocomotionEngineNode::initParameters() {
     // Control loop & topics
     controlRateHz_ = declare_parameter<double>("control_rate_hz", 50.0);
-    controlRateHz_ = declare_parameter<double>("update_rate_hz", controlRateHz_);
 
     commandTopic_ = declare_parameter<std::string>("command_topic", "/forward_position_controller/commands");
     cmdVelTopic_ = declare_parameter<std::string>("cmd_vel_topic", "/cmd_vel");
@@ -156,7 +155,7 @@ void LocomotionEngineNode::initEngine() {
     config.terrainConfig.maxTiltAngleRad = maxTiltAngleRad_;
     config.terrainConfig.maxComShiftMeters = maxComShiftM_;
 
-    engine_ = core::LocomotionEngine::createDefault(config);
+    engine_ = std::make_unique<core::LocomotionEngine>(config);
 
     if (autoStand_) {
         engine_->requestStanding();
@@ -248,7 +247,7 @@ void LocomotionEngineNode::timerCallback() {
     // Collect kinematic target angles for all 6 legs
     std::array<core::LegJointAngles, 6> kinematicAngles{};
     for (size_t i = 0; i < 6; ++i) {
-        kinematicAngles[i] = engine_->getLeg(i)->getTargetJointAngles();
+        kinematicAngles[i] = engine_->getLeg(i).getTargetJointAngles();
     }
 
     // Map kinematic angles to URDF joint order and signs
@@ -268,8 +267,7 @@ void LocomotionEngineNode::updateAndPublishOdometry(const rclcpp::Time& stamp, d
     std::array<core::Point3D, 6> feetBodyFrame{};
     std::array<bool, 6> stanceMask{};
     for (size_t i = 0; i < 6; ++i) {
-        const auto leg = engine_->getLeg(i);
-        feetBodyFrame[i] = leg ? leg->getCurrentFootInBodyFrame() : core::Point3D{};
+        feetBodyFrame[i] = engine_->getLeg(i).getCurrentFootInBodyFrame();
         stanceMask[i] = engine_->getLegController(i).isStance();
     }
 
@@ -375,10 +373,7 @@ void LocomotionEngineNode::jointStatesCallback(const sensor_msgs::msg::JointStat
         const double kinVel = jointMapper_.mapVelocityFromUrdf(legIndex, jointInLeg, urdfVel);
         const double kinEff = jointMapper_.mapEffortFromUrdf(legIndex, jointInLeg, urdfEff);
 
-        auto leg = engine_->getLeg(legIndex);
-        if (!leg) {
-            continue;
-        }
+        auto& leg = engine_->getLeg(legIndex);
 
         if (hasPositions) {
             seenJointMask_ |= (1u << static_cast<uint32_t>(jointIdx));
@@ -386,19 +381,13 @@ void LocomotionEngineNode::jointStatesCallback(const sensor_msgs::msg::JointStat
 
         switch (jointInLeg) {
             case 0:
-                if (auto coxa = leg->getCoxaJoint()) {
-                    coxa->setPresentState(kinPos, kinVel, kinEff);
-                }
+                leg.getCoxaJoint().setPresentState(kinPos, kinVel, kinEff);
                 break;
             case 1:
-                if (auto femur = leg->getFemurJoint()) {
-                    femur->setPresentState(kinPos, kinVel, kinEff);
-                }
+                leg.getFemurJoint().setPresentState(kinPos, kinVel, kinEff);
                 break;
             case 2:
-                if (auto tibia = leg->getTibiaJoint()) {
-                    tibia->setPresentState(kinPos, kinVel, kinEff);
-                }
+                leg.getTibiaJoint().setPresentState(kinPos, kinVel, kinEff);
                 break;
             default:
                 break;

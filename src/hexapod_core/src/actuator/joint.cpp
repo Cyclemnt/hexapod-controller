@@ -8,11 +8,11 @@ namespace hexapod::core {
 Joint::Joint(uint8_t id, const JointLimits& limits, const JointCalibration& calibration) noexcept
     : id_(id), limits_(limits), calibration_(calibration) {}
 
-void Joint::setTargetAngle(double angleRad) {
+void Joint::setTargetAngle(double angleRad) noexcept {
     targetAngleRad_ = std::clamp(angleRad, limits_.minAngleRad, limits_.maxAngleRad);
 }
 
-void Joint::setPresentState(double angleRad, double velocityRadPerSec, double effortLoad) {
+void Joint::setPresentState(double angleRad, double velocityRadPerSec, double effortLoad) noexcept {
     presentAngleRad_ = angleRad;
     presentVelocityRadPerSec_ = velocityRadPerSec;
     presentEffortLoad_ = effortLoad;

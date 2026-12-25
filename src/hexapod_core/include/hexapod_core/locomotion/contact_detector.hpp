@@ -1,7 +1,7 @@
 #ifndef HEXAPOD_CORE_LOCOMOTION_CONTACT_DETECTOR_HPP_
 #define HEXAPOD_CORE_LOCOMOTION_CONTACT_DETECTOR_HPP_
 
-#include "hexapod_core/robot/i_leg.hpp"
+#include "hexapod_core/robot/leg.hpp"
 
 namespace hexapod::core {
 
@@ -19,10 +19,10 @@ public:
     explicit ContactDetector(const ContactDetectorConfig& config = ContactDetectorConfig{}) noexcept;
 
     // Detects ground/bump contact during descending swing or probing
-    [[nodiscard]] bool detectTouchdown(const ILeg& leg, double swingElapsedTime) const noexcept;
+    [[nodiscard]] bool detectTouchdown(const Leg& leg, double swingElapsedTime) const noexcept;
 
     // Detects obstacle impact during early / ascending swing
-    [[nodiscard]] bool detectObstacle(const ILeg& leg, double swingElapsedTime, double apexTimeSec) const noexcept;
+    [[nodiscard]] bool detectObstacle(const Leg& leg, double swingElapsedTime, double apexTimeSec) const noexcept;
 
     [[nodiscard]] const ContactDetectorConfig& getConfig() const noexcept { return config_; }
     void setConfig(const ContactDetectorConfig& config) noexcept { config_ = config; }

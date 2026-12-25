@@ -6,17 +6,9 @@
 #include <string>
 
 #include "hardware_interface/types/hardware_interface_type_values.hpp"
-#include "hexapod_hardware/posix_serial_port.hpp"
 #include "pluginlib/class_list_macros.hpp"
 
 namespace hexapod::hardware {
-
-HexapodSystemHardware::HexapodSystemHardware(std::shared_ptr<ISerialPort> serialPort) noexcept
-    : serialPort_(std::move(serialPort)) {}
-
-void HexapodSystemHardware::setSerialPort(std::shared_ptr<ISerialPort> serialPort) noexcept {
-    serialPort_ = std::move(serialPort);
-}
 
 void HexapodSystemHardware::getJointLimits(const std::string& jointName, double& lower, double& upper) noexcept {
     if (jointName.find("coxa") != std::string::npos) {
@@ -122,10 +114,6 @@ hardware_interface::CallbackReturn HexapodSystemHardware::on_init(
         healthStates_[i] = ServoHealth{};
     }
 
-    if (!serialPort_) {
-        serialPort_ = std::make_shared<PosixSerialPort>();
-    }
-
     RCLCPP_INFO(logger_,
                 "HexapodSystemHardware initialized (port: %s, baud: %u, minV: %.1fV, maxT: %uC, debounce: %u).",
                 serialPortName_.c_str(), baudRate_, minVoltageV_, maxTemperatureC_, faultDebounceCount_);
@@ -134,11 +122,7 @@ hardware_interface::CallbackReturn HexapodSystemHardware::on_init(
 
 hardware_interface::CallbackReturn HexapodSystemHardware::on_configure(
     const rclcpp_lifecycle::State& /*previous_state*/) {
-    if (!serialPort_) {
-        serialPort_ = std::make_shared<PosixSerialPort>();
-    }
-
-    if (!serialPort_->isOpen() && !serialPort_->open(serialPortName_, baudRate_)) {
+    if (!serialPort_.isOpen() && !serialPort_.open(serialPortName_, baudRate_)) {
         RCLCPP_ERROR(logger_, "Failed to open serial port '%s' at %u baud.",
                      serialPortName_.c_str(), baudRate_);
         return hardware_interface::CallbackReturn::ERROR;
@@ -186,8 +170,8 @@ hardware_interface::CallbackReturn HexapodSystemHardware::on_cleanup(
         }
         bus_.reset();
     }
-    if (serialPort_ && serialPort_->isOpen()) {
-        serialPort_->close();
+    if (serialPort_.isOpen()) {
+        serialPort_.close();
     }
     diagPublisher_.reset();
     diagNode_.reset();

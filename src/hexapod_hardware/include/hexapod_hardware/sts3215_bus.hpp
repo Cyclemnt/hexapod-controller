@@ -3,10 +3,9 @@
 
 #include <array>
 #include <cstdint>
-#include <memory>
 #include <span>
 
-#include "hexapod_hardware/i_serial_port.hpp"
+#include "hexapod_hardware/posix_serial_port.hpp"
 #include "hexapod_hardware/sts3215_protocol.hpp"
 
 namespace hexapod::hardware {
@@ -46,7 +45,7 @@ public:
     static constexpr size_t kTxBufferSize = 256;
     static constexpr size_t kRxBufferSize = 512;
 
-    explicit Sts3215Bus(std::shared_ptr<ISerialPort> serialPort,
+    explicit Sts3215Bus(PosixSerialPort& serialPort,
                         double maxTorqueNm = Sts3215Protocol::kDefaultMaxTorqueNm,
                         uint32_t timeoutMs = 5) noexcept;
 
@@ -93,7 +92,7 @@ private:
     [[nodiscard]] bool sendAndReceiveStatus(uint8_t id, size_t txLength, size_t expectedParamLen,
                                             std::span<uint8_t> outParams);
 
-    std::shared_ptr<ISerialPort> serialPort_{};
+    PosixSerialPort& serialPort_;
     double maxTorqueNm_{Sts3215Protocol::kDefaultMaxTorqueNm};
     uint32_t timeoutMs_{5};
     bool halfDuplexEcho_{false};

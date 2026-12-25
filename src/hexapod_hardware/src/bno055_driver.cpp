@@ -8,8 +8,8 @@
 
 namespace hexapod::hardware {
 
-Bno055Driver::Bno055Driver(std::shared_ptr<II2cBus> i2cBus, uint32_t modeSwitchDelayMs) noexcept
-    : i2cBus_(std::move(i2cBus)),
+Bno055Driver::Bno055Driver(PosixI2cBus& i2cBus, uint32_t modeSwitchDelayMs) noexcept
+    : i2cBus_(i2cBus),
       modeSwitchDelayMs_(modeSwitchDelayMs) {}
 
 int16_t Bno055Driver::unpackI16LE(uint8_t lo, uint8_t hi) noexcept {
@@ -27,12 +27,12 @@ Bno055Calibration Bno055Driver::decodeCalibStat(uint8_t calibByte) noexcept {
 }
 
 bool Bno055Driver::initialize() {
-    if (!i2cBus_ || !i2cBus_->isOpen()) {
+    if (!i2cBus_.isOpen()) {
         return false;
     }
 
     std::array<uint8_t, 1> chipId{0};
-    if (!i2cBus_->readRegisters(kRegChipId, chipId) || chipId[0] != kChipIdValue) {
+    if (!i2cBus_.readRegisters(kRegChipId, chipId) || chipId[0] != kChipIdValue) {
         return false;
     }
 
@@ -43,30 +43,30 @@ bool Bno055Driver::initialize() {
     };
 
     // 1. Switch to CONFIGMODE before changing power or unit settings
-    if (!i2cBus_->writeRegister(kRegOprMode, kModeConfig)) {
+    if (!i2cBus_.writeRegister(kRegOprMode, kModeConfig)) {
         return false;
     }
     sleepMs(modeSwitchDelayMs_);
 
     // 2. Normal power mode
-    if (!i2cBus_->writeRegister(kRegPwrMode, kPwrNormal)) {
+    if (!i2cBus_.writeRegister(kRegPwrMode, kPwrNormal)) {
         return false;
     }
     sleepMs(10);
 
     // 3. Units: m/s^2 (100 LSB), deg/s (16 LSB), Android/ROS quaternion (16384 LSB)
-    if (!i2cBus_->writeRegister(kRegUnitSel, kUnitSelDefault)) {
+    if (!i2cBus_.writeRegister(kRegUnitSel, kUnitSelDefault)) {
         return false;
     }
 
     // 3b. Axis remap: flip X and Z, keep Y (180 deg rotation around Y)
-    if (!i2cBus_->writeRegister(kRegAxisMapConfig, kAxisMapConfigDefault) ||
-        !i2cBus_->writeRegister(kRegAxisMapSign, kAxisMapSignFlipXZ)) {
+    if (!i2cBus_.writeRegister(kRegAxisMapConfig, kAxisMapConfigDefault) ||
+        !i2cBus_.writeRegister(kRegAxisMapSign, kAxisMapSignFlipXZ)) {
         return false;
     }
 
     // 4. Switch to 9-DOF NDOF fusion mode
-    if (!i2cBus_->writeRegister(kRegOprMode, kModeNdof)) {
+    if (!i2cBus_.writeRegister(kRegOprMode, kModeNdof)) {
         return false;
     }
     sleepMs(modeSwitchDelayMs_);
@@ -75,13 +75,13 @@ bool Bno055Driver::initialize() {
 }
 
 bool Bno055Driver::readSample(Bno055Sample& outSample) {
-    if (!i2cBus_ || !i2cBus_->isOpen()) {
+    if (!i2cBus_.isOpen()) {
         return false;
     }
 
     // 1. Gyroscope (0x14..0x19): 16 LSB / (deg/s) -> rad/s
     std::array<uint8_t, 6> gyrRaw{};
-    if (!i2cBus_->readRegisters(kRegGyrDataXLsb, gyrRaw)) {
+    if (!i2cBus_.readRegisters(kRegGyrDataXLsb, gyrRaw)) {
         return false;
     }
     constexpr double kDegPerLsbToRad = (std::numbers::pi / 180.0) / 16.0;
@@ -91,7 +91,7 @@ bool Bno055Driver::readSample(Bno055Sample& outSample) {
 
     // 2. Quaternion (0x20..0x27): 2^14 = 16384 LSB -> normalized unit quaternion
     std::array<uint8_t, 8> quaRaw{};
-    if (!i2cBus_->readRegisters(kRegQuaDataWLsb, quaRaw)) {
+    if (!i2cBus_.readRegisters(kRegQuaDataWLsb, quaRaw)) {
         return false;
     }
     constexpr double kQuatScale = 1.0 / 16384.0;
@@ -119,7 +119,7 @@ bool Bno055Driver::readSample(Bno055Sample& outSample) {
 
     // 3. Linear acceleration (0x28..0x2D): 100 LSB / (m/s^2)
     std::array<uint8_t, 6> liaRaw{};
-    if (!i2cBus_->readRegisters(kRegLiaDataXLsb, liaRaw)) {
+    if (!i2cBus_.readRegisters(kRegLiaDataXLsb, liaRaw)) {
         return false;
     }
     constexpr double kAccelScale = 1.0 / 100.0;
@@ -129,7 +129,7 @@ bool Bno055Driver::readSample(Bno055Sample& outSample) {
 
     // 4. Calibration status (0x35)
     std::array<uint8_t, 1> calibRaw{0};
-    if (!i2cBus_->readRegisters(kRegCalibStat, calibRaw)) {
+    if (!i2cBus_.readRegisters(kRegCalibStat, calibRaw)) {
         return false;
     }
     outSample.calib = decodeCalibStat(calibRaw[0]);

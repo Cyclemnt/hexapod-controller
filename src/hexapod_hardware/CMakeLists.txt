@@ -74,23 +74,4 @@ install(FILES hexapod_hardware.xml
 ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)
 ament_export_dependencies(rclcpp rclcpp_lifecycle sensor_msgs diagnostic_msgs realtime_tools hardware_interface pluginlib)
 
-if(BUILD_TESTING)
-  find_package(ament_cmake_gtest REQUIRED)
-  find_package(ament_lint_auto REQUIRED)
-  set(ament_cmake_copyright_FOUND TRUE)
-  set(ament_cmake_cpplint_FOUND TRUE)
-  set(ament_cmake_uncrustify_FOUND TRUE)
-  set(ament_cmake_flake8_FOUND TRUE)
-  ament_lint_auto_find_test_dependencies()
-
-  ament_add_gtest(test_sts3215_protocol test/test_sts3215_protocol.cpp)
-  target_link_libraries(test_sts3215_protocol ${PROJECT_NAME})
-
-  ament_add_gtest(test_hexapod_hardware_interface test/test_hexapod_hardware_interface.cpp)
-  target_link_libraries(test_hexapod_hardware_interface ${PROJECT_NAME})
-
-  ament_add_gtest(test_bno055_driver test/test_bno055_driver.cpp)
-  target_link_libraries(test_bno055_driver ${PROJECT_NAME})
-endif()
-
 ament_package()

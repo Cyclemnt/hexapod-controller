@@ -6,13 +6,10 @@
 #include <numbers>
 #include <vector>
 
-#include "hexapod_hardware/posix_i2c_bus.hpp"
-
 namespace hexapod::hardware {
 
-Bno055ImuNode::Bno055ImuNode(const rclcpp::NodeOptions& options, std::shared_ptr<II2cBus> i2cBus)
-    : Node("bno055_imu_node", options),
-      i2cBus_(std::move(i2cBus)) {
+Bno055ImuNode::Bno055ImuNode(const rclcpp::NodeOptions& options)
+    : Node("bno055_imu_node", options) {
     i2cDevice_ = declare_parameter<std::string>("i2c_device", "/dev/i2c-1");
     const int addrParam = declare_parameter<int>("i2c_address", static_cast<int>(Bno055Driver::kDefaultAddress));
     i2cAddress_ = static_cast<uint8_t>(std::clamp(addrParam, 0, 127));
@@ -24,11 +21,6 @@ Bno055ImuNode::Bno055ImuNode(const rclcpp::NodeOptions& options, std::shared_ptr
         mountQuat_ = rpyDegToQuat(mountRpy[0], mountRpy[1], mountRpy[2]);
     }
 
-    if (!i2cBus_) {
-        i2cBus_ = std::make_shared<PosixI2cBus>();
-    }
-    driver_ = std::make_unique<Bno055Driver>(i2cBus_);
-
     imuPublisher_ = create_publisher<sensor_msgs::msg::Imu>("/imu/data", 20);
     tryInitializeSensor();
 
@@ -38,7 +30,7 @@ Bno055ImuNode::Bno055ImuNode(const rclcpp::NodeOptions& options, std::shared_ptr
 }
 
 void Bno055ImuNode::tryInitializeSensor() {
-    if (!i2cBus_->isOpen() && !i2cBus_->open(i2cDevice_, i2cAddress_)) {
+    if (!i2cBus_.isOpen() && !i2cBus_.open(i2cDevice_, i2cAddress_)) {
         RCLCPP_WARN_THROTTLE(
             get_logger(), *get_clock(), 5000,
             "Unable to open I2C device '%s' at 0x%02X.", i2cDevice_.c_str(), i2cAddress_);
@@ -46,7 +38,7 @@ void Bno055ImuNode::tryInitializeSensor() {
         return;
     }
 
-    if (!driver_->initialize()) {
+    if (!driver_.initialize()) {
         RCLCPP_WARN_THROTTLE(
             get_logger(), *get_clock(), 5000,
             "BNO055 initialization failed on '%s' (0x%02X).", i2cDevice_.c_str(), i2cAddress_);
@@ -67,14 +59,14 @@ void Bno055ImuNode::timerCallback() {
     }
 
     Bno055Sample sample{};
-    if (!driver_->readSample(sample)) {
+    if (!driver_.readSample(sample)) {
         ++consecutiveErrors_;
         RCLCPP_WARN_THROTTLE(
             get_logger(), *get_clock(), 2000,
             "Transient I2C read error from BNO055 (consecutive=%u).", consecutiveErrors_);
         if (consecutiveErrors_ >= 10) {
             RCLCPP_ERROR(get_logger(), "BNO055 stalled; attempting I2C bus re-initialization.");
-            i2cBus_->close();
+            i2cBus_.close();
             sensorReady_ = false;
         }
         return;

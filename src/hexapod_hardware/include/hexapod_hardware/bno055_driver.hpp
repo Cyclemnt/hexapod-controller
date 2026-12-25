@@ -2,10 +2,9 @@
 #define HEXAPOD_HARDWARE_BNO055_DRIVER_HPP_
 
 #include <cstdint>
-#include <memory>
 #include <span>
 
-#include "hexapod_hardware/i_i2c_bus.hpp"
+#include "hexapod_hardware/posix_i2c_bus.hpp"
 
 namespace hexapod::hardware {
 
@@ -36,7 +35,7 @@ struct Bno055Sample {
     Bno055Calibration calib{};
 };
 
-// Bosch BNO055 9-DOF IMU driver over II2cBus (NDOF fusion mode).
+// Bosch BNO055 9-DOF IMU driver over PosixI2cBus (NDOF fusion mode).
 class Bno055Driver {
 public:
     static constexpr uint8_t kDefaultAddress = 0x28;
@@ -63,7 +62,7 @@ public:
     static constexpr uint8_t kAxisMapConfigDefault = 0x24;  // X->X, Y->Y, Z->Z
     static constexpr uint8_t kAxisMapSignFlipXZ = 0x03;     // -X, +Y, -Z (180 deg around Y)
 
-    explicit Bno055Driver(std::shared_ptr<II2cBus> i2cBus, uint32_t modeSwitchDelayMs = 25) noexcept;
+    explicit Bno055Driver(PosixI2cBus& i2cBus, uint32_t modeSwitchDelayMs = 25) noexcept;
 
     // Verifies CHIP_ID == 0xA0, switches CONFIGMODE -> PWR_NORMAL -> UNIT_SEL -> NDOF.
     [[nodiscard]] bool initialize();
@@ -76,7 +75,7 @@ public:
     [[nodiscard]] static Bno055Calibration decodeCalibStat(uint8_t calibByte) noexcept;
 
 private:
-    std::shared_ptr<II2cBus> i2cBus_{};
+    PosixI2cBus& i2cBus_;
     uint32_t modeSwitchDelayMs_{25};
 };
 

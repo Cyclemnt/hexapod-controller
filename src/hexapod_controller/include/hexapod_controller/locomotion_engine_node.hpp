@@ -26,7 +26,7 @@ public:
     explicit LocomotionEngineNode(const rclcpp::NodeOptions& options = rclcpp::NodeOptions());
     ~LocomotionEngineNode() override = default;
 
-    [[nodiscard]] const std::shared_ptr<core::LocomotionEngine>& getEngine() const noexcept { return engine_; }
+    [[nodiscard]] const core::LocomotionEngine& getEngine() const noexcept { return *engine_; }
 
 private:
     void initParameters();
@@ -103,7 +103,7 @@ private:
     double maxComShiftM_{0.035};
 
     // Runtime state
-    std::shared_ptr<core::LocomotionEngine> engine_{};
+    std::unique_ptr<core::LocomotionEngine> engine_{};
     UrdfJointMapper jointMapper_{};
     core::BodyPoseCommand currentBodyPose_{};
     SimpleOdometry odometry_{};

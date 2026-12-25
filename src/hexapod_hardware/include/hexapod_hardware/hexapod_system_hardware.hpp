@@ -13,7 +13,7 @@
 #include "hardware_interface/hardware_info.hpp"
 #include "hardware_interface/system_interface.hpp"
 #include "hardware_interface/types/hardware_interface_return_values.hpp"
-#include "hexapod_hardware/i_serial_port.hpp"
+#include "hexapod_hardware/posix_serial_port.hpp"
 #include "hexapod_hardware/sts3215_bus.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "rclcpp_lifecycle/state.hpp"
@@ -29,7 +29,6 @@ public:
     static constexpr uint16_t kMaxSafeTicks = 3072;
 
     HexapodSystemHardware() noexcept = default;
-    explicit HexapodSystemHardware(std::shared_ptr<ISerialPort> serialPort) noexcept;
     ~HexapodSystemHardware() override = default;
 
     hardware_interface::CallbackReturn on_init(
@@ -56,7 +55,6 @@ public:
     hardware_interface::return_type write(
         const rclcpp::Time& time, const rclcpp::Duration& period) override;
 
-    void setSerialPort(std::shared_ptr<ISerialPort> serialPort) noexcept;
     [[nodiscard]] const std::array<double, kNumJoints>& getCommands() const noexcept { return hwCommands_; }
     [[nodiscard]] const std::array<double, kNumJoints>& getPositions() const noexcept { return hwStatesPos_; }
     [[nodiscard]] bool isSafetyTripped() const noexcept {
@@ -71,7 +69,7 @@ private:
     static void getJointLimits(const std::string& jointName, double& lower, double& upper) noexcept;
     void publishDiagnosticsIfDue();
 
-    std::shared_ptr<ISerialPort> serialPort_{};
+    PosixSerialPort serialPort_{};
     std::unique_ptr<Sts3215Bus> bus_{};
 
     std::string serialPortName_{"/dev/ttyAMA0"};

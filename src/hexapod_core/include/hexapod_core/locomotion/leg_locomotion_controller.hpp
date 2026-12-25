@@ -1,12 +1,12 @@
 #ifndef HEXAPOD_CORE_LOCOMOTION_LEG_LOCOMOTION_CONTROLLER_HPP_
 #define HEXAPOD_CORE_LOCOMOTION_LEG_LOCOMOTION_CONTROLLER_HPP_
 
-#include <memory>
+#include <cstdint>
 
 #include "hexapod_core/locomotion/contact_detector.hpp"
 #include "hexapod_core/locomotion/swing_trajectory_generator.hpp"
 #include "hexapod_core/math/point_3d.hpp"
-#include "hexapod_core/robot/i_leg.hpp"
+#include "hexapod_core/robot/leg.hpp"
 
 namespace hexapod::core {
 
@@ -26,12 +26,13 @@ struct LegLocomotionConfig {
 // Manages individual leg locomotion state machine: Stance, Swing, Probing, and Reflex
 class LegLocomotionController {
 public:
-    LegLocomotionController(uint8_t legId, std::shared_ptr<ILeg> leg,
-                            const LegLocomotionConfig& config = LegLocomotionConfig{}) noexcept;
+    LegLocomotionController() noexcept = default;
+    LegLocomotionController(uint8_t legId, const LegLocomotionConfig& config = LegLocomotionConfig{}) noexcept;
 
-    // Updates leg state and executes motion for time step dt
-    void update(double dt, const Point3D& measuredFootNominal, const Point3D& stanceVelocity,
-                const Point3D& plannedTouchdownTarget, double swingDurationSec) noexcept;
+    // Updates leg state and target foot position for time step dt
+    void update(double dt, const Leg& leg, const Point3D& measuredFootNominal,
+                const Point3D& stanceVelocity, const Point3D& plannedTouchdownTarget,
+                double swingDurationSec) noexcept;
 
     // Forces leg into stance state at a specific position
     void forceStance(const Point3D& stancePositionBodyFrame) noexcept;
@@ -54,7 +55,6 @@ public:
 
     [[nodiscard]] double getSwingElapsedTime() const noexcept { return swingElapsedTime_; }
     [[nodiscard]] Point3D getStancePositionBodyFrame() const noexcept { return stancePositionBodyFrame_; }
-    [[nodiscard]] Point3D getCurrentFootBodyFrame() const noexcept;
     [[nodiscard]] Point3D getTargetFootBodyFrame() const noexcept { return targetFootBodyFrame_; }
 
     [[nodiscard]] const LegLocomotionConfig& getConfig() const noexcept { return config_; }
@@ -68,8 +68,10 @@ public:
     [[nodiscard]] bool isSideBlocked() const noexcept { return sideBlocked_; }
 
 private:
+    void enterStance(const Point3D& position, bool earlyTouchdown) noexcept;
+    void finishOrProbe(const Point3D& fallbackPos, bool probingEnabled) noexcept;
+
     uint8_t legId_{0};
-    std::shared_ptr<ILeg> leg_{};
     LegLocomotionConfig config_{};
 
     LegState state_{LegState::kStance};

@@ -2,15 +2,15 @@
 #define HEXAPOD_CORE_LOCOMOTION_LOCOMOTION_ENGINE_HPP_
 
 #include <array>
-#include <memory>
-#include <vector>
+#include <cstddef>
+#include <cstdint>
 
 #include "hexapod_core/locomotion/body_pose_command.hpp"
 #include "hexapod_core/locomotion/gait_scheduler.hpp"
 #include "hexapod_core/locomotion/leg_locomotion_controller.hpp"
 #include "hexapod_core/locomotion/terrain_estimator.hpp"
 #include "hexapod_core/math/point_3d.hpp"
-#include "hexapod_core/robot/i_leg.hpp"
+#include "hexapod_core/robot/leg.hpp"
 
 namespace hexapod::core {
 
@@ -37,12 +37,9 @@ struct LocomotionEngineConfig {
 // posture superposition, and automatic idle return.
 class LocomotionEngine {
 public:
-    explicit LocomotionEngine(std::array<std::shared_ptr<ILeg>, 6> legs,
-                              const LocomotionEngineConfig& config = LocomotionEngineConfig{}) noexcept;
+    static constexpr size_t kNumLegs = 6;
 
-    // Factory method using default HexapodGeometry
-    [[nodiscard]] static std::unique_ptr<LocomotionEngine> createDefault(
-        const LocomotionEngineConfig& config = LocomotionEngineConfig{});
+    explicit LocomotionEngine(const LocomotionEngineConfig& config = LocomotionEngineConfig{}) noexcept;
 
     // Control cycle update step (dt in seconds)
     void update(double dt) noexcept;
@@ -64,7 +61,8 @@ public:
 
     [[nodiscard]] const LegLocomotionController& getLegController(size_t legIndex) const noexcept;
     [[nodiscard]] LegLocomotionController& getLegController(size_t legIndex) noexcept;
-    [[nodiscard]] std::shared_ptr<ILeg> getLeg(size_t legIndex) const noexcept { return legs_.at(legIndex); }
+    [[nodiscard]] const Leg& getLeg(size_t legIndex) const noexcept { return legs_.at(legIndex); }
+    [[nodiscard]] Leg& getLeg(size_t legIndex) noexcept { return legs_.at(legIndex); }
 
     [[nodiscard]] const GaitScheduler& getGaitScheduler() const noexcept { return gaitScheduler_; }
     [[nodiscard]] GaitScheduler& getGaitScheduler() noexcept { return gaitScheduler_; }
@@ -78,14 +76,19 @@ public:
     [[nodiscard]] Point3D getNominalFootInBody(size_t legIndex) const noexcept;
 
 private:
-    void initNominalFeet() noexcept;
+    void computeNominalFeet() noexcept;
+    void resetFeetToNominal() noexcept;
+    [[nodiscard]] bool isVelocityCommandZero() const noexcept;
+    [[nodiscard]] BodyPoseCommand updateTerrainAndPose(double dt) noexcept;
+    void applyLegTargetWithClamp(size_t legIndex, const Point3D& targetBody) noexcept;
+
     void updateSitting(double dt) noexcept;
     void updateStanding(double dt) noexcept;
     void updateLocomotion(double dt) noexcept;
 
     LocomotionEngineConfig config_{};
-    std::array<std::shared_ptr<ILeg>, 6> legs_{};
-    std::vector<LegLocomotionController> legControllers_{};
+    std::array<Leg, kNumLegs> legs_{};
+    std::array<LegLocomotionController, kNumLegs> legControllers_{};
 
     GaitScheduler gaitScheduler_{};
     TerrainEstimator terrainEstimator_{};
@@ -105,9 +108,9 @@ private:
 
     double idleTimer_{0.0};
     BodyPoseCommand previousEffPose_{};
-    std::array<Point3D, 6> nominalFeetInBody_{};
-    std::array<Point3D, 6> lastGroundFeetNominal_{};
-    std::array<uint8_t, 6> stopCenteringSteps_{};
+    std::array<Point3D, kNumLegs> nominalFeetInBody_{};
+    std::array<Point3D, kNumLegs> lastGroundFeetNominal_{};
+    std::array<uint8_t, kNumLegs> stopCenteringSteps_{};
     double filteredTerrainRoll_{0.0};
     double filteredTerrainPitch_{0.0};
 };
