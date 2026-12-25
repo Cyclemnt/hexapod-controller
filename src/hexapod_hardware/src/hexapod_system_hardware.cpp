@@ -78,7 +78,7 @@ hardware_interface::CallbackReturn HexapodSystemHardware::on_init(
     }
     if (const auto it = info_.hardware_parameters.find("shutdown_on_fault");
         it != info_.hardware_parameters.end()) {
-        shutdownOnFault_ = (it->second == "true" || it->second == "1");
+        shutdownOnFault_ = (it->second == "true" || it->second == "True" || it->second == "1");
     }
     if (const auto it = info_.hardware_parameters.find("command_watchdog_topic");
         it != info_.hardware_parameters.end()) {
@@ -149,9 +149,9 @@ hardware_interface::CallbackReturn HexapodSystemHardware::on_configure(
     }
 
     bus_ = std::make_unique<Sts3215Bus>(serialPort_, maxTorqueNm_, readTimeoutMs_);
-    if (halfDuplexEchoMode_ == "true" || halfDuplexEchoMode_ == "1") {
+    if (halfDuplexEchoMode_ == "true" || halfDuplexEchoMode_ == "True" || halfDuplexEchoMode_ == "1") {
         bus_->setHalfDuplexEcho(true);
-    } else if (halfDuplexEchoMode_ == "false" || halfDuplexEchoMode_ == "0") {
+    } else if (halfDuplexEchoMode_ == "false" || halfDuplexEchoMode_ == "False" || halfDuplexEchoMode_ == "0") {
         bus_->setHalfDuplexEcho(false);
     }
 

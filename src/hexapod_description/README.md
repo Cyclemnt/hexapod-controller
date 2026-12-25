@@ -1,90 +1,52 @@
 # hexapod_description
 
-ROS 2 robot description package for a biomimetic 18-DOF hexapod robot powered by Feetech STS3215-C018 serial bus smart servos.
+Description URDF/Xacro et configuration Gazebo Harmonic / `ros2_control` de l'hexapode 18 DDL (6 pattes × 3 axes : coxa, fémur, tibia, actionnés par des servos Feetech STS3215-C018).
 
-## Overview
+## Convention des pattes
 
-- **Robot Type:** 18-DOF Hexapod (6 legs $\times$ 3 joints: Coxa, Femur, Tibia)
-- **Actuators:** Feetech STS3215-C018 (Stall Torque: ~3.0 N·m @ 7.4V, Max Speed: ~4.7 rad/s)
-- **Build System:** `ament_cmake`
-- **Target Environments:** ROS 2 Jazzy, Gazebo Sim (Harmonic / Sim 8), RViz2, Reinforcement Learning (Isaac Gym, Isaac Lab, MuJoCo)
-
----
-
-## Kinematic & Naming Conventions
-
-### Leg Identification
-| Leg Index | Location | Coxa Joint (Yaw) | Femur Joint (Pitch) | Tibia Joint (Pitch) |
+| Indice | Position | Coxa (yaw) | Fémur (pitch) | Tibia (pitch) |
 | :--- | :--- | :--- | :--- | :--- |
-| **Leg 0** | Front-Left (LF) | `leg_0_coxa_joint` | `leg_0_femur_joint` | `leg_0_tibia_joint` |
-| **Leg 1** | Middle-Left (LM) | `leg_1_coxa_joint` | `leg_1_femur_joint` | `leg_1_tibia_joint` |
-| **Leg 2** | Rear-Left (LR) | `leg_2_coxa_joint` | `leg_2_femur_joint` | `leg_2_tibia_joint` |
-| **Leg 3** | Rear-Right (RR) | `leg_3_coxa_joint` | `leg_3_femur_joint` | `leg_3_tibia_joint` |
-| **Leg 4** | Middle-Right (RM) | `leg_4_coxa_joint` | `leg_4_femur_joint` | `leg_4_tibia_joint` |
-| **Leg 5** | Front-Right (RF) | `leg_5_coxa_joint` | `leg_5_femur_joint` | `leg_5_tibia_joint` |
+| 0 | Avant-gauche | `leg_0_coxa_joint` | `leg_0_femur_joint` | `leg_0_tibia_joint` |
+| 1 | Milieu-gauche | `leg_1_coxa_joint` | `leg_1_femur_joint` | `leg_1_tibia_joint` |
+| 2 | Arrière-gauche | `leg_2_coxa_joint` | `leg_2_femur_joint` | `leg_2_tibia_joint` |
+| 3 | Arrière-droite | `leg_3_coxa_joint` | `leg_3_femur_joint` | `leg_3_tibia_joint` |
+| 4 | Milieu-droite | `leg_4_coxa_joint` | `leg_4_femur_joint` | `leg_4_tibia_joint` |
+| 5 | Avant-droite | `leg_5_coxa_joint` | `leg_5_femur_joint` | `leg_5_tibia_joint` |
 
-### Link Hierarchy per Leg $i \in \{0..5\}$
-- `base_footprint` (Root frame on ground / REP-120 compliant)
-  - `base_link` (Main chassis with real mass and inertia)
-    - `leg_i_servo_1` (Fixed to `base_link`)
-      - `leg_i_coxa` (Rotates yaw around Z-axis)
-        - `leg_i_servo_2` (Pitch servo mounted on Coxa)
-          - `leg_i_femur` (Main leg limb)
-            - `leg_i_servo_3` (Pitch servo mounted on Femur)
-              - `leg_i_tibia` (Lower limb touching the ground)
+Limites URDF/matériel : coxa `±1.10 rad`, fémur `±1.57 rad`, tibia `±1.57 rad`.
 
----
+## Arborescence cinématique (par patte `i`)
 
-## Package Structure
+- `base_footprint`
+  - `base_link` (châssis + visuels/collisions des 6 servos de coxa)
+    - `leg_i_coxa`
+      - `leg_i_femur` (inclut les visuels/collisions des servos fémur et tibia)
+        - `leg_i_tibia` (inclut la sphère de contact au pied)
+          - `leg_i_foot` (repère fixe au centre du pied)
 
-```
-hexapod_description/
-├── CMakeLists.txt              # ament_cmake build rules
-├── package.xml                 # Package manifest & dependencies
-├── README.md                   # Documentation
-├── config/
-│   ├── display.rviz            # RViz2 visualization setup
-│   ├── gazebo.rviz             # RViz2 setup for Gazebo
-│   ├── hexapod_controllers.yaml # ros2_control configuration (JointGroupPositionController)
-│   └── ros_gz_bridge_gazebo.yaml # Bridge config (/clock and /imu/data)
-├── launch/
-│   ├── display.launch.py       # Robot State Publisher + RViz2 + Joint GUI sliders
-│   └── gazebo.launch.py        # Gazebo Sim + RSP + Bridge + Auto Controller Spawners
-├── meshes/                     # 5 shared STL meshes (base_link, coxa, femur, tibia, st3215)
-├── worlds/
-│   └── hexapod_terrain.sdf     # Gazebo terrain test world (flat, 12 deg ramp, step, ditch)
-└── urdf/
-    ├── hexapod.xacro           # Main robot description (links, joints, limits, use_sim arg)
-    ├── hexapod.gazebo          # Gazebo Sim plugins, IMU sensor & physical properties
-    ├── hexapod.ros2_control.xacro # ros2_control interfaces (GazeboSimSystem / HexapodSystemHardware)
-    └── materials.xacro         # RViz color definitions
-```
+## Contenu
 
----
+- `config/` : configs RViz (`display.rviz`, `gazebo.rviz`), contrôleurs (`hexapod_controllers.yaml`) et bridge Gazebo (`ros_gz_bridge_gazebo.yaml`).
+- `launch/` : `display.launch.py` (RViz + sliders) et `gazebo.launch.py` (Gazebo + bridge + contrôleurs).
+- `meshes/` : 5 STL partagés (`base_link`, `coxa`, `femur`, `tibia`, `st3215`).
+- `urdf/` : `hexapod.xacro`, `hexapod.gazebo`, `hexapod.ros2_control.xacro` (charge `hardware_params.yaml` quand `use_sim:=false`, y compris les paramètres du watchdog matériel), `materials.xacro`.
+- `worlds/` : `hexapod_terrain.sdf` (plat, pente 12°, marche, fossé).
 
-## Build & Usage
+## Utilisation
 
-### 1. Build the Workspace
-From the root of your colcon workspace:
 ```bash
 colcon build --packages-select hexapod_description
 source install/setup.bash
-```
 
-### 2. Real-Time RViz2 Visualization & Joint Sliders
-Inspect the kinematics and move the legs interactively:
-```bash
+# Visualisation RViz avec sliders
 ros2 launch hexapod_description display.launch.py
-```
 
-### 3. Gazebo Sim Simulation
-Spawn the robot in Gazebo Sim and automatically load the ROS 2 controllers:
-```bash
+# Simulation Gazebo seule
 ros2 launch hexapod_description gazebo.launch.py
 ```
 
-Check loaded controllers:
+Vérifier les contrôleurs chargés :
+
 ```bash
 ros2 control list_controllers
 ```
-
