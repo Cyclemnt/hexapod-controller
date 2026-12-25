@@ -238,5 +238,72 @@ TEST_F(LocomotionEngineNodeTest, ImuOrientationUpdate) {
     EXPECT_LT(terrain.attitudeCompensation.roll, 0.0);
 }
 
+TEST_F(LocomotionEngineNodeTest, DutyFactorParameterTripodOverlap) {
+    rclcpp::NodeOptions options;
+    options.append_parameter_override("gait_type", "tripod");
+    options.append_parameter_override("cycle_period_sec", 4.0);
+    options.append_parameter_override("duty_factor", 0.60);
+    options.append_parameter_override("auto_stand", false);
+
+    auto node = std::make_shared<LocomotionEngineNode>(options);
+    const auto& scheduler = node->getEngine()->getGaitScheduler();
+
+    EXPECT_EQ(scheduler.getConfig().type, core::GaitType::kTripod);
+    EXPECT_DOUBLE_EQ(scheduler.getDutyFactor(), 0.60);
+    EXPECT_DOUBLE_EQ(scheduler.getStanceDuration(), 2.40);
+    EXPECT_DOUBLE_EQ(scheduler.getSwingDuration(), 1.60);
+}
+
+TEST_F(LocomotionEngineNodeTest, DutyFactorSentinelUsesPresetDefault) {
+    rclcpp::NodeOptions options;
+    options.append_parameter_override("gait_type", "quadruped");
+    options.append_parameter_override("duty_factor", -1.0);
+    options.append_parameter_override("auto_stand", false);
+
+    auto node = std::make_shared<LocomotionEngineNode>(options);
+    const auto& scheduler = node->getEngine()->getGaitScheduler();
+
+    EXPECT_EQ(scheduler.getConfig().type, core::GaitType::kQuadruped);
+    EXPECT_DOUBLE_EQ(scheduler.getDutyFactor(), 2.0 / 3.0);
+}
+
+TEST_F(LocomotionEngineNodeTest, DutyFactorClamping) {
+    {
+        rclcpp::NodeOptions options;
+        options.append_parameter_override("duty_factor", 0.99);
+        options.append_parameter_override("auto_stand", false);
+
+        auto node = std::make_shared<LocomotionEngineNode>(options);
+        EXPECT_DOUBLE_EQ(node->getEngine()->getGaitScheduler().getDutyFactor(), 0.95);
+    }
+    {
+        rclcpp::NodeOptions options;
+        options.append_parameter_override("duty_factor", 0.01);
+        options.append_parameter_override("auto_stand", false);
+
+        auto node = std::make_shared<LocomotionEngineNode>(options);
+        EXPECT_DOUBLE_EQ(node->getEngine()->getGaitScheduler().getDutyFactor(), 0.05);
+    }
+}
+
+TEST_F(LocomotionEngineNodeTest, SwingVerticalMarginRatioParameterAndClamping) {
+    {
+        rclcpp::NodeOptions options;
+        options.append_parameter_override("swing_vertical_margin_ratio", 0.15);
+        options.append_parameter_override("auto_stand", false);
+
+        auto node = std::make_shared<LocomotionEngineNode>(options);
+        EXPECT_DOUBLE_EQ(node->getEngine()->getConfig().legConfig.swingConfig.verticalMarginRatio, 0.15);
+    }
+    {
+        rclcpp::NodeOptions options;
+        options.append_parameter_override("swing_vertical_margin_ratio", 0.80);
+        options.append_parameter_override("auto_stand", false);
+
+        auto node = std::make_shared<LocomotionEngineNode>(options);
+        EXPECT_DOUBLE_EQ(node->getEngine()->getConfig().legConfig.swingConfig.verticalMarginRatio, 0.45);
+    }
+}
+
 }  // namespace
 }  // namespace hexapod::controller

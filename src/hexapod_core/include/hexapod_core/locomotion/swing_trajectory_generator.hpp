@@ -11,6 +11,7 @@ struct SwingConfig {
     double probeVelocity{0.050};       // Downward probing velocity at landing in m/s (50 mm/s)
     double apexRatio{0.50};            // Ratio of swing duration where clearance apex occurs (0.0 < ratio < 1.0)
     double maxProbingDistance{0.050};  // Maximum downward probing depth below nominal target (meters)
+    double verticalMarginRatio{0.0};   // Ratio of swing at liftoff AND landing with vertical-only motion [0.0, 0.45]
 };
 
 struct TrajectoryPoint {
@@ -50,7 +51,7 @@ public:
 
 private:
     void planTrajectory(const TrajectoryPoint& startState, const Point3D& targetPos,
-                        double durationSec, double apexHeight) noexcept;
+                        double durationSec, double apexHeight, double startMarginRatio) noexcept;
 
     SwingConfig config_{};
     Point3D liftoffPosition_{};
@@ -58,6 +59,8 @@ private:
     double swingDurationSec_{0.5};
     double apexTimeSec_{0.25};
     double apexZ_{0.0};
+    double horizontalStartTimeSec_{0.0};
+    double horizontalEndTimeSec_{0.5};
 
     QuinticHermiteSpline splineX_{};
     QuinticHermiteSpline splineY_{};

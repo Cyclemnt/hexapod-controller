@@ -157,5 +157,69 @@ TEST(GaitSchedulerTest, TouchdownTargetPlacement) {
     EXPECT_NEAR(clampedTarget.x, neutralFoot.x + 0.035, kEpsilon);
 }
 
+TEST(GaitSchedulerTest, TripodOverlapSixLegStance) {
+    auto cfg = GaitConfig::createTripod(4.0);
+    cfg.dutyFactor = 0.60;
+    GaitScheduler scheduler(cfg);
+
+    EXPECT_DOUBLE_EQ(scheduler.getStanceDuration(), 2.40);
+    EXPECT_DOUBLE_EQ(scheduler.getSwingDuration(), 1.60);
+
+    // At t = 0.0, all 6 legs are in stance
+    for (size_t i = 0; i < 6; ++i) {
+        EXPECT_TRUE(scheduler.isStance(i));
+    }
+
+    // Advance to t = 0.38 s: still all 6 legs in stance
+    scheduler.update(0.38);
+    for (size_t i = 0; i < 6; ++i) {
+        EXPECT_TRUE(scheduler.isStance(i));
+    }
+
+    // Step across t = 0.40 s in 0.02 s increments: group B (1, 3, 5) lifts off while group A (0, 2, 4) stays in stance
+    bool groupBLiftoff = false;
+    for (int step = 0; step < 2; ++step) {  // 0.40 s, 0.42 s
+        scheduler.update(0.02);
+        if (scheduler.hasLiftoffOccurred(1) && scheduler.hasLiftoffOccurred(3) && scheduler.hasLiftoffOccurred(5)) {
+            groupBLiftoff = true;
+        }
+        EXPECT_TRUE(scheduler.isStance(0));
+        EXPECT_TRUE(scheduler.isStance(2));
+        EXPECT_TRUE(scheduler.isStance(4));
+    }
+    EXPECT_TRUE(groupBLiftoff);
+    EXPECT_TRUE(scheduler.isSwing(1));
+    EXPECT_TRUE(scheduler.isSwing(3));
+    EXPECT_TRUE(scheduler.isSwing(5));
+
+    // Advance to t = 2.02 s (0.42 + 1.60): all 6 legs simultaneously in stance during transfer overlap
+    scheduler.update(1.60);
+    for (size_t i = 0; i < 6; ++i) {
+        EXPECT_TRUE(scheduler.isStance(i));
+    }
+
+    // Advance to t = 2.38 s (2.02 + 0.36): still all 6 legs in stance
+    scheduler.update(0.36);
+    for (size_t i = 0; i < 6; ++i) {
+        EXPECT_TRUE(scheduler.isStance(i));
+    }
+
+    // Step across t = 2.40 s: group A (0, 2, 4) lifts off while group B (1, 3, 5) stays in stance
+    bool groupALiftoff = false;
+    for (int step = 0; step < 2; ++step) {  // 2.40 s, 2.42 s
+        scheduler.update(0.02);
+        if (scheduler.hasLiftoffOccurred(0) && scheduler.hasLiftoffOccurred(2) && scheduler.hasLiftoffOccurred(4)) {
+            groupALiftoff = true;
+        }
+        EXPECT_TRUE(scheduler.isStance(1));
+        EXPECT_TRUE(scheduler.isStance(3));
+        EXPECT_TRUE(scheduler.isStance(5));
+    }
+    EXPECT_TRUE(groupALiftoff);
+    EXPECT_TRUE(scheduler.isSwing(0));
+    EXPECT_TRUE(scheduler.isSwing(2));
+    EXPECT_TRUE(scheduler.isSwing(4));
+}
+
 }  // namespace
 }  // namespace hexapod::core

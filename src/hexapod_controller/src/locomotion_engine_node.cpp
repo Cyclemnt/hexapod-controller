@@ -35,9 +35,17 @@ LocomotionEngineNode::LocomotionEngineNode(const rclcpp::NodeOptions& options)
     initEngine();
     initInterfaces();
 
+    const auto& scheduler = engine_->getGaitScheduler();
+    const double overlapSec = (scheduler.getConfig().type == core::GaitType::kTripod &&
+                               scheduler.getDutyFactor() > 0.50)
+                                  ? (scheduler.getDutyFactor() - 0.50) * scheduler.getCyclePeriod()
+                                  : 0.0;
     RCLCPP_INFO(get_logger(),
-                "LocomotionEngineNode initialized successfully at %.1f Hz (gait: %s, cycle: %.2fs).",
-                controlRateHz_, gaitType_.c_str(), cyclePeriodSec_);
+                "LocomotionEngineNode initialized successfully at %.1f Hz "
+                "(gait: %s, cycle: %.2fs, duty: %.2f, stance: %.2fs, swing: %.2fs, overlap: %.2fs/transfer).",
+                controlRateHz_, gaitType_.c_str(), scheduler.getCyclePeriod(),
+                scheduler.getDutyFactor(), scheduler.getStanceDuration(),
+                scheduler.getSwingDuration(), overlapSec);
 }
 
 void LocomotionEngineNode::initParameters() {
@@ -67,8 +75,10 @@ void LocomotionEngineNode::initParameters() {
     // Gait parameters
     gaitType_ = declare_parameter<std::string>("gait_type", "tripod");
     cyclePeriodSec_ = declare_parameter<double>("cycle_period_sec", 1.0);
+    dutyFactor_ = declare_parameter<double>("duty_factor", -1.0);
     maxStepRadius_ = declare_parameter<double>("max_step_radius", 0.035);
     stepHeight_ = declare_parameter<double>("step_height", 0.030);
+    swingVerticalMarginRatio_ = declare_parameter<double>("swing_vertical_margin_ratio", 0.0);
     probeVelocity_ = declare_parameter<double>("probe_velocity", 0.050);
     maxProbingDist_ = declare_parameter<double>("max_probing_distance", 0.030);
     stepHeightBoost_ = declare_parameter<double>("step_height_boost", 0.025);
@@ -113,7 +123,24 @@ void LocomotionEngineNode::initEngine() {
         config.gaitConfig = core::GaitConfig::createTripod(cyclePeriodSec_);
     }
 
+    if (dutyFactor_ > 0.0) {
+        const double clampedDuty = std::clamp(dutyFactor_, 0.05, 0.95);
+        if (dutyFactor_ < 0.05 || dutyFactor_ > 0.95) {
+            RCLCPP_WARN(get_logger(),
+                        "Parameter 'duty_factor' (%.3f) out of [0.05, 0.95]; clamped to %.2f.",
+                        dutyFactor_, clampedDuty);
+        }
+        config.gaitConfig.dutyFactor = clampedDuty;
+    }
+
     config.legConfig.swingConfig.stepHeight = stepHeight_;
+    const double clampedMargin = std::clamp(swingVerticalMarginRatio_, 0.0, 0.45);
+    if (swingVerticalMarginRatio_ < 0.0 || swingVerticalMarginRatio_ > 0.45) {
+        RCLCPP_WARN(get_logger(),
+                    "Parameter 'swing_vertical_margin_ratio' (%.3f) out of [0.0, 0.45]; clamped to %.2f.",
+                    swingVerticalMarginRatio_, clampedMargin);
+    }
+    config.legConfig.swingConfig.verticalMarginRatio = clampedMargin;
     config.gaitConfig.maxStepRadius = maxStepRadius_;
     config.legConfig.swingConfig.probeVelocity = probeVelocity_;
     config.legConfig.swingConfig.maxProbingDistance = maxProbingDist_;

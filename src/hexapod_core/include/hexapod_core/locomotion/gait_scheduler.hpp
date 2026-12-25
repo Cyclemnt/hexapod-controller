@@ -65,6 +65,7 @@ public:
 
     void setGait(GaitType type, double cyclePeriodSec = 1.0) noexcept;
     void setCustomGait(double dutyFactor, double cyclePeriodSec, const std::array<double, 6>& phaseOffsets) noexcept;
+    void setConfig(const GaitConfig& config) noexcept;
 
     void reset() noexcept;
     void update(double dt) noexcept;

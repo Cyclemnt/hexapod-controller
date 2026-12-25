@@ -86,12 +86,7 @@ LegLocomotionController& LocomotionEngine::getLegController(size_t legIndex) noe
 
 void LocomotionEngine::setConfig(const LocomotionEngineConfig& config) noexcept {
     config_ = config;
-    if (config.gaitConfig.type == GaitType::kCustom) {
-        gaitScheduler_.setCustomGait(config.gaitConfig.dutyFactor, config.gaitConfig.cyclePeriodSec,
-                                     config.gaitConfig.phaseOffsets);
-    } else {
-        gaitScheduler_.setGait(config.gaitConfig.type, config.gaitConfig.cyclePeriodSec);
-    }
+    gaitScheduler_.setConfig(config.gaitConfig);
     terrainEstimator_.setConfig(config.terrainConfig);
     for (auto& lc : legControllers_) {
         lc.setConfig(config.legConfig);

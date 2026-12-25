@@ -85,7 +85,9 @@ private:
 
     std::string gaitType_{"tripod"};
     double cyclePeriodSec_{1.0};
+    double dutyFactor_{-1.0};
     double stepHeight_{0.030};
+    double swingVerticalMarginRatio_{0.0};
     double maxStepRadius_{0.035};
     double probeVelocity_{0.050};
     double maxProbingDist_{0.030};

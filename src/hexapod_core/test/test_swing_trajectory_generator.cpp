@@ -179,5 +179,43 @@ TEST(SwingTrajectoryGeneratorTest, DynamicC2ReplanningFromInstantaneousState) {
     EXPECT_NEAR(endReplanned.acceleration.z, 0.0, kTolAcc);
 }
 
+TEST(SwingTrajectoryGeneratorTest, VerticalLiftoffAndLandingMargins) {
+    const SwingConfig config{
+        .stepHeight = 0.030,
+        .probeVelocity = 0.0,
+        .apexRatio = 0.50,
+        .maxProbingDistance = 0.0,
+        .verticalMarginRatio = 0.15
+    };
+    SwingTrajectoryGenerator generator(config);
+
+    const Point3D liftPos{0.10, -0.05, -0.10};
+    const Point3D touchTarget{0.18, 0.03, -0.10};
+    const double duration = 1.00;
+    generator.reset(liftPos, touchTarget, duration);
+
+    // During liftoff margin [0.0, 0.15]: X/Y stay strictly at liftoffPos while Z rises
+    const auto pStartMargin = generator.evaluate(0.10);
+    EXPECT_NEAR(pStartMargin.position.x, liftPos.x, kTolPos);
+    EXPECT_NEAR(pStartMargin.position.y, liftPos.y, kTolPos);
+    EXPECT_NEAR(pStartMargin.velocity.x, 0.0, kTolVel);
+    EXPECT_NEAR(pStartMargin.velocity.y, 0.0, kTolVel);
+    EXPECT_GT(pStartMargin.position.z, liftPos.z);
+
+    // Mid-swing (t = 0.50): X/Y are halfway between liftoff and target
+    const auto pMid = generator.evaluate(0.50);
+    EXPECT_NEAR(pMid.position.x, 0.5 * (liftPos.x + touchTarget.x), kTolPos);
+    EXPECT_NEAR(pMid.position.y, 0.5 * (liftPos.y + touchTarget.y), kTolPos);
+    EXPECT_NEAR(pMid.position.z, liftPos.z + config.stepHeight, kTolPos);
+
+    // During landing margin [0.85, 1.00]: X/Y stay strictly at touchTarget while Z descends
+    const auto pEndMargin = generator.evaluate(0.90);
+    EXPECT_NEAR(pEndMargin.position.x, touchTarget.x, kTolPos);
+    EXPECT_NEAR(pEndMargin.position.y, touchTarget.y, kTolPos);
+    EXPECT_NEAR(pEndMargin.velocity.x, 0.0, kTolVel);
+    EXPECT_NEAR(pEndMargin.velocity.y, 0.0, kTolVel);
+    EXPECT_GT(pEndMargin.position.z, touchTarget.z);
+}
+
 }  // namespace
 }  // namespace hexapod::core

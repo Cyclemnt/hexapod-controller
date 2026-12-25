@@ -26,8 +26,10 @@
     # --- Gait Parameters ---
     gait_type: "tripod"          # Gait pattern: "tripod" (3 stance), "quadruped" (4), "wave" (5)
     cycle_period_sec: 4.0        # Full gait cycle duration (stance + swing) per leg (s)
+    duty_factor: 0.60            # Stance duty factor in (0.0, 1.0); >0.50 in tripod adds 6-leg overlap; <=0 uses preset default
     max_step_radius: 0.035       # Max horizontal half-stroke from neutral foot (0.035 m = 70 mm full step)
     step_height: 0.030           # Foot lift clearance height above ground during swing (m)
+    swing_vertical_margin_ratio: 0.15  # Fraction of swing at liftoff AND landing with vertical-only motion (0.0..0.45)
     probe_velocity: 0.000        # Downward probing velocity at landing to detect ground (m/s)
     max_probing_distance: 0.000  # Maximum downward probing depth into a hole below ground (m)
     step_height_boost: 0.000     # Extra step clearance added upon frontal obstacle reflex (m)

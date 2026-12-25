@@ -14,7 +14,8 @@ void SwingTrajectoryGenerator::reset(const Point3D& liftoffPosition, const Point
     apexZ_ = std::max(liftoffPosition.z, targetPosition.z) + config_.stepHeight;
 
     const TrajectoryPoint startState{liftoffPosition, Point3D{0.0, 0.0, 0.0}, Point3D{0.0, 0.0, 0.0}};
-    planTrajectory(startState, targetPosition, swingDurationSec_, apexZ_);
+    const double startMargin = std::clamp(config_.verticalMarginRatio, 0.0, 0.45);
+    planTrajectory(startState, targetPosition, swingDurationSec_, apexZ_, startMargin);
 }
 
 void SwingTrajectoryGenerator::replan(const TrajectoryPoint& currentState, const Point3D& newTarget,
@@ -24,16 +25,22 @@ void SwingTrajectoryGenerator::replan(const TrajectoryPoint& currentState, const
     swingDurationSec_ = (remainingDurationSec > 1e-4) ? remainingDurationSec : 1e-4;
     apexZ_ = std::max(currentState.position.z, newTarget.z) + config_.stepHeight + stepHeightBoost;
 
-    planTrajectory(currentState, newTarget, swingDurationSec_, apexZ_);
+    // Start horizontal motion immediately to preserve C^2 continuity with currentState
+    planTrajectory(currentState, newTarget, swingDurationSec_, apexZ_, 0.0);
 }
 
 void SwingTrajectoryGenerator::planTrajectory(const TrajectoryPoint& startState, const Point3D& targetPos,
-                                             double durationSec, double apexHeight) noexcept {
+                                             double durationSec, double apexHeight, double startMarginRatio) noexcept {
+    const double endMarginRatio = std::clamp(config_.verticalMarginRatio, 0.0, 0.45);
+    horizontalStartTimeSec_ = std::clamp(startMarginRatio, 0.0, 0.45) * durationSec;
+    horizontalEndTimeSec_ = (1.0 - endMarginRatio) * durationSec;
+    const double horizontalDuration = std::max(1e-4, horizontalEndTimeSec_ - horizontalStartTimeSec_);
+
     // Horizontal quintic trajectories: zero velocity and acceleration at start (or matching startState) and end
     splineX_.setBoundary(startState.position.x, startState.velocity.x, startState.acceleration.x,
-                         targetPos.x, 0.0, 0.0, durationSec);
+                         targetPos.x, 0.0, 0.0, horizontalDuration);
     splineY_.setBoundary(startState.position.y, startState.velocity.y, startState.acceleration.y,
-                         targetPos.y, 0.0, 0.0, durationSec);
+                         targetPos.y, 0.0, 0.0, horizontalDuration);
 
     // Vertical trajectory split at apex for smooth clearance and descent
     const double ratio = std::clamp(config_.apexRatio, 0.1, 0.9);
@@ -52,13 +59,29 @@ void SwingTrajectoryGenerator::planTrajectory(const TrajectoryPoint& startState,
 TrajectoryPoint SwingTrajectoryGenerator::evaluate(double elapsedTimeSec) const noexcept {
     if (elapsedTimeSec < swingDurationSec_) {
         const double t = std::max(0.0, elapsedTimeSec);
-        const double xPos = splineX_.evaluatePosition(t);
-        const double xVel = splineX_.evaluateVelocity(t);
-        const double xAcc = splineX_.evaluateAcceleration(t);
+        double xPos = 0.0;
+        double xVel = 0.0;
+        double xAcc = 0.0;
+        double yPos = 0.0;
+        double yVel = 0.0;
+        double yAcc = 0.0;
 
-        const double yPos = splineY_.evaluatePosition(t);
-        const double yVel = splineY_.evaluateVelocity(t);
-        const double yAcc = splineY_.evaluateAcceleration(t);
+        if (t < horizontalStartTimeSec_) {
+            xPos = liftoffPosition_.x;
+            yPos = liftoffPosition_.y;
+        } else if (t >= horizontalEndTimeSec_) {
+            xPos = targetPosition_.x;
+            yPos = targetPosition_.y;
+        } else {
+            const double th = t - horizontalStartTimeSec_;
+            xPos = splineX_.evaluatePosition(th);
+            xVel = splineX_.evaluateVelocity(th);
+            xAcc = splineX_.evaluateAcceleration(th);
+
+            yPos = splineY_.evaluatePosition(th);
+            yVel = splineY_.evaluateVelocity(th);
+            yAcc = splineY_.evaluateAcceleration(th);
+        }
 
         double zPos = 0.0;
         double zVel = 0.0;

@@ -5,8 +5,14 @@
 
 namespace hexapod::core {
 
-GaitScheduler::GaitScheduler(const GaitConfig& config) noexcept
-    : config_(config) {
+GaitScheduler::GaitScheduler(const GaitConfig& config) noexcept {
+    setConfig(config);
+}
+
+void GaitScheduler::setConfig(const GaitConfig& config) noexcept {
+    config_ = config;
+    config_.dutyFactor = std::clamp(config.dutyFactor, 0.05, 0.95);
+    config_.cyclePeriodSec = (config.cyclePeriodSec > 1e-4) ? config.cyclePeriodSec : 1e-4;
     reset();
 }
 

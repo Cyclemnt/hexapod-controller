@@ -359,6 +359,23 @@ TEST(LocomotionEngineTest, CustomGaitPreservedInSetConfig) {
     EXPECT_DOUBLE_EQ(engine->getGaitScheduler().getConfig().phaseOffsets[1], 0.6);
 }
 
+TEST(LocomotionEngineTest, PresetGaitPreservesDutyFactorAndMaxStepRadiusInSetConfig) {
+    auto engine = LocomotionEngine::createDefault();
+
+    LocomotionEngineConfig config{};
+    config.gaitConfig = GaitConfig::createTripod(4.0);
+    config.gaitConfig.dutyFactor = 0.60;
+    config.gaitConfig.maxStepRadius = 0.050;
+
+    engine->setConfig(config);
+
+    const auto& applied = engine->getGaitScheduler().getConfig();
+    EXPECT_EQ(applied.type, GaitType::kTripod);
+    EXPECT_DOUBLE_EQ(applied.cyclePeriodSec, 4.0);
+    EXPECT_DOUBLE_EQ(applied.dutyFactor, 0.60);
+    EXPECT_DOUBLE_EQ(applied.maxStepRadius, 0.050);
+}
+
 TEST(LocomotionEngineTest, StopOnBumpPreservesHeightAndEntersStanding) {
     auto engine = LocomotionEngine::createDefault();
 
