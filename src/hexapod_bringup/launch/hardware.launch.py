@@ -125,7 +125,7 @@ def generate_launch_description():
             'i2c_address': 0x28,
             'frame_id': 'base_link',
             'publish_rate_hz': 100.0,
-            'mount_rpy_deg': [0.0, 0.0, 0.0],
+            'mount_rpy_deg': [0.0, 180.0, 0.0],
         }],
     )
 

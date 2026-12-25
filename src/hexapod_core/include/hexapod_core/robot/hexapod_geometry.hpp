@@ -30,6 +30,11 @@ public:
     static constexpr double kTibiaFootX{0.0195};   // 19.5 mm
     static constexpr double kFootRadius{0.005};      // 5 mm
 
+    // Software joint limits (strictly inside URDF/hardware limits: coxa +-1.10, femur/tibia +-1.57)
+    static constexpr double kCoxaLimitRad{1.00};     // ~57.3 deg (hardware: 1.10 rad)
+    static constexpr double kFemurLimitRad{1.40};    // ~80.2 deg (hardware: 1.57 rad)
+    static constexpr double kTibiaLimitRad{1.40};    // ~80.2 deg (hardware: 1.57 rad)
+
     // Angles of leg mounting vertices relative to body frame center (radians)
     // Front of the robot (camera) is at 0 degrees, midpoint of the front edge.
     static constexpr double kAngleFrontLeft{std::numbers::pi / 6.0};         // +30 deg

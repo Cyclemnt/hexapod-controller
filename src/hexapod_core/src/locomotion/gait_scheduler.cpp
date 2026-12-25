@@ -145,26 +145,31 @@ bool GaitScheduler::hasTouchdownOccurred(size_t legIndex) const noexcept {
     return touchdownTriggered_[legIndex];
 }
 
+void GaitScheduler::clampVelocityForStepRadius(Point3D& linearVel, Point3D& angularVel,
+                                               const std::array<Point3D, 6>& feetBodyFrame) const noexcept {
+    const double halfStance = 0.5 * getStanceDuration();
+    if (halfStance <= 1e-6 || config_.maxStepRadius <= 1e-6) {
+        return;
+    }
+
+    double maxStepDist = 0.0;
+    for (const auto& foot : feetBodyFrame) {
+        const Point3D totalVel = linearVel + angularVel.cross(foot);
+        const double stepDist = std::hypot(totalVel.x, totalVel.y) * halfStance;
+        maxStepDist = std::max(maxStepDist, stepDist);
+    }
+
+    if (maxStepDist > config_.maxStepRadius) {
+        const double scale = config_.maxStepRadius / maxStepDist;
+        linearVel = linearVel * scale;
+        angularVel = angularVel * scale;
+    }
+}
+
 Point3D GaitScheduler::calculateStanceVelocity(const Point3D& linearVel,
                                               const Point3D& angularVel,
                                               const Point3D& footPositionBodyFrame) const noexcept {
-    const double halfStance = 0.5 * getStanceDuration();
-    Point3D effLin = linearVel;
-    Point3D effAng = angularVel;
-
-    if (halfStance > 1e-6 && config_.maxStepRadius > 1e-6) {
-        const Point3D rotationalVel = angularVel.cross(footPositionBodyFrame);
-        const Point3D totalVel = linearVel + rotationalVel;
-        const double stepDist = std::hypot(totalVel.x, totalVel.y) * halfStance;
-        if (stepDist > config_.maxStepRadius) {
-            const double scale = config_.maxStepRadius / stepDist;
-            effLin = effLin * scale;
-            effAng = effAng * scale;
-        }
-    }
-
-    const Point3D rotationalVel = effAng.cross(footPositionBodyFrame);
-    return -(effLin + rotationalVel);
+    return -(linearVel + angularVel.cross(footPositionBodyFrame));
 }
 
 Point3D GaitScheduler::calculateTouchdownTarget(const Point3D& nominalFootBodyFrame,

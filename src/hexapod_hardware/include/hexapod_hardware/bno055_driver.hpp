@@ -59,8 +59,6 @@ public:
     static constexpr uint8_t kModeNdof = 0x0C;
     static constexpr uint8_t kPwrNormal = 0x00;
     static constexpr uint8_t kUnitSelDefault = 0x00;
-    static constexpr uint8_t kAxisMapConfigDefault = 0x24;  // X->X, Y->Y, Z->Z
-    static constexpr uint8_t kAxisMapSignFlipXZ = 0x03;     // -X, +Y, -Z (180 deg around Y)
 
     explicit Bno055Driver(PosixI2cBus& i2cBus, uint32_t modeSwitchDelayMs = 25) noexcept;
 

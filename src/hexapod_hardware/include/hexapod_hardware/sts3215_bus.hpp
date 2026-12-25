@@ -42,6 +42,7 @@ struct ServoHealth {
 class Sts3215Bus {
 public:
     static constexpr size_t kMaxServos = 18;
+    static constexpr size_t kMaxSequentialFallbackPerCycle = 2;
     static constexpr size_t kTxBufferSize = 256;
     static constexpr size_t kRxBufferSize = 512;
 
@@ -96,6 +97,7 @@ private:
     double maxTorqueNm_{Sts3215Protocol::kDefaultMaxTorqueNm};
     uint32_t timeoutMs_{5};
     bool halfDuplexEcho_{false};
+    size_t fallbackStartIndex_{0};
 
     // Pre-allocated buffers for zero-allocation real-time SyncWrite / SyncRead
     std::array<uint8_t, kTxBufferSize> txBuffer_{};

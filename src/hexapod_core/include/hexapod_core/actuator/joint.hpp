@@ -10,7 +10,7 @@ namespace hexapod::core {
 class Joint {
 public:
     Joint() noexcept = default;
-    Joint(uint8_t id, const JointLimits& limits, const JointCalibration& calibration) noexcept;
+    Joint(uint8_t id, const JointLimits& limits) noexcept;
 
     [[nodiscard]] uint8_t getId() const noexcept { return id_; }
 
@@ -22,16 +22,11 @@ public:
     [[nodiscard]] double getPresentVelocity() const noexcept { return presentVelocityRadPerSec_; }
     [[nodiscard]] double getPresentEffort() const noexcept { return presentEffortLoad_; }
 
-    [[nodiscard]] uint16_t radiansToTicks(double angleRad) const noexcept;
-    [[nodiscard]] double ticksToRadians(uint16_t ticks) const noexcept;
-
     [[nodiscard]] const JointLimits& getLimits() const noexcept { return limits_; }
-    [[nodiscard]] const JointCalibration& getCalibration() const noexcept { return calibration_; }
 
 private:
     uint8_t id_{0};
     JointLimits limits_{};
-    JointCalibration calibration_{};
 
     double targetAngleRad_{0.0};
     double presentAngleRad_{0.0};

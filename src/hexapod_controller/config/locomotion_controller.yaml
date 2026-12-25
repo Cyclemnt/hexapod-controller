@@ -7,20 +7,21 @@
     joint_states_topic: "/joint_states"                     # Servo state feedback topic (position, velocity, effort)
     imu_topic: "/imu/data"                                  # IMU orientation topic (BNO055)
     body_pose_topic: "/hexapod/body_pose_cmd"               # Absolute chassis pose command topic
-    body_twist_topic: "/hexapod/body_twist_cmd"             # Incremental chassis pose command topic
     cmd_vel_timeout_sec: 0.5                                # Watchdog timeout: auto-stop if /cmd_vel stops publishing (s)
 
     # --- Odometry ---
-    odom_topic: "/odom"                # Output odometry topic (pure leg FK, no IMU fusion)
+    odom_topic: "/odom"                # Output odometry topic (pure leg FK, tilt-compensated when IMU active)
     odom_frame_id: "odom"              # Parent odometry frame
     base_frame_id: "base_footprint"    # Child robot root frame (matches URDF)
     publish_odom_tf: true              # Broadcast odom -> base_footprint TF (set false when an EKF takes over)
 
     # --- Base Geometry & Postures ---
-    sitting_height: 0.010              # Foot Z height in sitting posture (m)
+    sitting_height: 0.010              # Foot Z height in sitting posture (m) (positive lifts feet off ground for easy handling)
     standing_height: -0.102454         # Nominal foot Z height in standing posture (m) (tibia straight -0.102454, tibia 0° -0.100859)
     stance_radius: 0.135               # Nominal horizontal radial reach of feet (m) (tibia straight 0.135, tibia 0° 0.1545)
     standing_transition_time_sec: 2.5  # Smooth sitting <-> standing transition duration (s)
+    body_pose_filter_tau_sec: 0.12     # First-order low-pass time constant for smooth body_pose_cmd tracking (s)
+    min_foot_separation: 0.080         # Minimum horizontal clearance between adjacent feet (m)
     auto_stand: true                   # Automatically stand up on node startup
 
     # --- Gait Parameters ---
@@ -35,15 +36,17 @@
     step_height_boost: 0.000     # Extra step clearance added upon frontal obstacle reflex (m)
 
     # --- Proprioceptive Contact & Obstacle Detection ---
-    effort_threshold: 99.55              # Moderate joint torque (Nm) confirming touchdown with tracking error
-    critical_effort_threshold: 99.95     # Critical joint torque (Nm) triggering immediate touchdown
-    tracking_error_threshold_rad: 99.060 # Minimum angular error (rad, ~3.4 deg) paired with effort_threshold
-    obstacle_effort_threshold: 99.20     # Coxa/femur torque (Nm) triggering frontal obstacle reflex
+    enable_contact_detection: false     # Enable/disable proprioceptive contact, probing, and obstacle reflex
+    effort_threshold: 0.55              # Moderate joint torque (Nm) confirming touchdown with tracking error
+    critical_effort_threshold: 0.95     # Critical joint torque (Nm) triggering immediate touchdown
+    tracking_error_threshold_rad: 0.060 # Minimum angular error (rad, ~3.4 deg) paired with effort_threshold
+    obstacle_effort_threshold: 1.20     # Coxa/femur torque (Nm) triggering frontal obstacle reflex
 
     # --- Terrain Adaptation & IMU Fusion ---
+    enable_terrain_adaptation: false    # Enable/disable terrain tilt compensation and CoM slope shift
     imu_weight: 1.00                    # IMU vs support-plane weight (0.0 = pure leg plane, 1.0 = pure IMU)
-    max_tilt_angle_rad: 0.00            # Maximum roll/pitch attitude compensation on slopes (rad, ~20 deg)
-    max_com_shift_m: 0.00              # Maximum horizontal CoM shift on slopes (m)
+    max_tilt_angle_rad: 0.35            # Maximum roll/pitch attitude compensation on slopes (rad, ~20 deg)
+    max_com_shift_m: 0.035              # Maximum horizontal CoM shift on slopes (m)
 
     # --- Kinematics <-> URDF Joint Sign Mapping ---
     joint_mapping:

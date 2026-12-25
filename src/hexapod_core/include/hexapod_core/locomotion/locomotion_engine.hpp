@@ -27,6 +27,9 @@ struct LocomotionEngineConfig {
     double standingTransitionTimeSec{2.0};    // Time to stand up from sitting
     double idleVelocityThreshold{0.005};      // Velocity norm threshold below which robot is idle
     double idleSettlingTimeSec{0.25};         // Settling duration with zero velocity before returning to standing
+    double bodyPoseFilterTauSec{0.12};        // Low-pass filter time constant for smooth body_pose_cmd tracking
+    double minFootSeparation{0.080};          // Minimum horizontal clearance between adjacent feet (meters)
+    bool enableTerrainAdaptation{false};      // Master enable for terrain tilt compensation & CoM slope shift
     GaitConfig gaitConfig{};
     LegLocomotionConfig legConfig{};
     TerrainEstimatorConfig terrainConfig{};
@@ -80,7 +83,8 @@ private:
     void resetFeetToNominal() noexcept;
     [[nodiscard]] bool isVelocityCommandZero() const noexcept;
     [[nodiscard]] BodyPoseCommand updateTerrainAndPose(double dt) noexcept;
-    void applyLegTargetWithClamp(size_t legIndex, const Point3D& targetBody) noexcept;
+    void applyLegTargets(std::array<Point3D, kNumLegs>& targetsBody) noexcept;
+    void enforceFootSeparation(std::array<Point3D, kNumLegs>& targetsBody) const noexcept;
 
     void updateSitting(double dt) noexcept;
     void updateStanding(double dt) noexcept;
@@ -102,6 +106,7 @@ private:
     Point3D cmdLinearVel_{0.0, 0.0, 0.0};
     Point3D cmdAngularVel_{0.0, 0.0, 0.0};
     BodyPoseCommand userBodyPose_{};
+    BodyPoseCommand smoothedUserBodyPose_{};
     double imuRoll_{0.0};
     double imuPitch_{0.0};
     double imuYaw_{0.0};

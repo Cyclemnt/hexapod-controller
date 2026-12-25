@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "diagnostic_msgs/msg/diagnostic_array.hpp"
@@ -18,6 +19,8 @@
 #include "rclcpp/rclcpp.hpp"
 #include "rclcpp_lifecycle/state.hpp"
 #include "realtime_tools/realtime_publisher.hpp"
+#include "std_msgs/msg/float64_multi_array.hpp"
+#include "std_srvs/srv/trigger.hpp"
 
 namespace hexapod::hardware {
 
@@ -29,7 +32,7 @@ public:
     static constexpr uint16_t kMaxSafeTicks = 3072;
 
     HexapodSystemHardware() noexcept = default;
-    ~HexapodSystemHardware() override = default;
+    ~HexapodSystemHardware() override;
 
     hardware_interface::CallbackReturn on_init(
         const hardware_interface::HardwareComponentInterfaceParams& params) override;
@@ -68,6 +71,7 @@ public:
 private:
     static void getJointLimits(const std::string& jointName, double& lower, double& upper) noexcept;
     void publishDiagnosticsIfDue();
+    void stopDiagThread() noexcept;
 
     PosixSerialPort serialPort_{};
     std::unique_ptr<Sts3215Bus> bus_{};
@@ -83,6 +87,12 @@ private:
     uint8_t maxTemperatureC_{70};
     uint32_t faultDebounceCount_{3};
     bool shutdownOnFault_{true};
+
+    // Optional hardware-level command watchdog
+    std::string commandWatchdogTopic_{};
+    double commandWatchdogTimeoutSec_{0.0};
+    std::atomic<bool> hasReceivedCommand_{false};
+    std::atomic<int64_t> lastCommandNs_{0};
 
     std::array<ServoJointConfig, kNumJoints> jointConfigs_{};
     std::array<double, kNumJoints> lowerLimits_{};
@@ -101,9 +111,13 @@ private:
     // Round-robin health telemetry & safety trip state
     std::array<ServoHealth, kNumJoints> healthStates_{};
     std::array<uint32_t, kNumJoints> servoFaultCounters_{};
+    std::array<uint32_t, kNumJoints> servoVoltageCounters_{};
     size_t telemetryIndex_{0};
     uint32_t voltageDebounceCounter_{0};
     std::atomic<bool> safetyTripped_{false};
+    std::atomic<bool> estopActive_{false};
+    std::atomic<bool> estopRequested_{false};
+    std::atomic<bool> resetSafetyRequested_{false};
     bool torqueCutApplied_{false};
     uint8_t lastFaultServoId_{0};
     double lastFaultVoltageV_{0.0};
@@ -114,7 +128,11 @@ private:
     rclcpp::Clock::SharedPtr steadyClock_{std::make_shared<rclcpp::Clock>(RCL_STEADY_TIME)};
 
     rclcpp::Node::SharedPtr diagNode_{};
+    rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr estopService_{};
+    rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr resetSafetyService_{};
+    rclcpp::Subscription<std_msgs::msg::Float64MultiArray>::SharedPtr commandWatchdogSub_{};
     std::shared_ptr<realtime_tools::RealtimePublisher<diagnostic_msgs::msg::DiagnosticArray>> diagPublisher_{};
+    std::jthread diagThread_{};
     rclcpp::Time lastDiagPublishTime_{0, 0, RCL_STEADY_TIME};
 };
 

@@ -39,7 +39,6 @@ private:
     void jointStatesCallback(const sensor_msgs::msg::JointState::SharedPtr msg);
     void imuCallback(const sensor_msgs::msg::Imu::SharedPtr msg);
     void bodyPoseCallback(const geometry_msgs::msg::Pose::SharedPtr msg);
-    void bodyTwistCallback(const geometry_msgs::msg::Twist::SharedPtr msg);
 
     void handleStandService(
         const std::shared_ptr<std_srvs::srv::Trigger::Request> request,
@@ -56,7 +55,6 @@ private:
     rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr jointStatesSubscriber_{};
     rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr imuSubscriber_{};
     rclcpp::Subscription<geometry_msgs::msg::Pose>::SharedPtr bodyPoseSubscriber_{};
-    rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr bodyTwistSubscriber_{};
 
     rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr standService_{};
     rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr sitService_{};
@@ -71,7 +69,6 @@ private:
     std::string jointStatesTopic_{"/joint_states"};
     std::string imuTopic_{"/imu/data"};
     std::string bodyPoseTopic_{"/hexapod/body_pose_cmd"};
-    std::string bodyTwistTopic_{"/hexapod/body_twist_cmd"};
     std::string odomTopic_{"/odom"};
     std::string odomFrameId_{"odom"};
     std::string baseFrameId_{"base_footprint"};
@@ -81,6 +78,8 @@ private:
     double standingHeight_{-0.100859};
     double stanceRadius_{0.135};
     double standingTransitionTimeSec_{2.5};
+    double bodyPoseFilterTauSec_{0.12};
+    double minFootSeparation_{0.080};
     bool autoStand_{true};
 
     std::string gaitType_{"tripod"};
@@ -93,11 +92,13 @@ private:
     double maxProbingDist_{0.030};
     double stepHeightBoost_{0.025};
 
-    double effortThreshold_{1.0};
-    double criticalEffortThreshold_{1.8};
+    bool enableContactDetection_{false};
+    double effortThreshold_{0.55};
+    double criticalEffortThreshold_{0.95};
     double trackingErrorThresholdRad_{0.06};
-    double obstacleEffortThreshold_{1.5};
+    double obstacleEffortThreshold_{1.20};
 
+    bool enableTerrainAdaptation_{false};
     double imuWeight_{0.30};
     double maxTiltAngleRad_{0.35};
     double maxComShiftM_{0.035};
@@ -105,9 +106,11 @@ private:
     // Runtime state
     std::unique_ptr<core::LocomotionEngine> engine_{};
     UrdfJointMapper jointMapper_{};
-    core::BodyPoseCommand currentBodyPose_{};
     SimpleOdometry odometry_{};
     uint32_t seenJointMask_{0};
+    double latestImuRoll_{0.0};
+    double latestImuPitch_{0.0};
+    bool hasImu_{false};
 
     rclcpp::Time lastCmdVelTime_{0, 0, RCL_ROS_TIME};
     rclcpp::Time lastTimerCall_{0, 0, RCL_ROS_TIME};

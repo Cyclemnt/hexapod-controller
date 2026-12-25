@@ -89,7 +89,12 @@ public:
     [[nodiscard]] bool hasLiftoffOccurred(size_t legIndex) const noexcept;
     [[nodiscard]] bool hasTouchdownOccurred(size_t legIndex) const noexcept;
 
-    // Stance foot velocity: v_foot = -(v_lin + omega x r)
+    // Scales (linearVel, angularVel) uniformly so no foot exceeds maxStepRadius
+    // during half a stance period, preserving rigid-body motion across all stance legs.
+    void clampVelocityForStepRadius(Point3D& linearVel, Point3D& angularVel,
+                                    const std::array<Point3D, 6>& feetBodyFrame) const noexcept;
+
+    // Rigid-body stance foot velocity: v_foot = -(v_lin + omega x r)
     [[nodiscard]] Point3D calculateStanceVelocity(const Point3D& linearVel, const Point3D& angularVel,
                                                   const Point3D& footPositionBodyFrame) const noexcept;
 

@@ -30,6 +30,17 @@ public:
         initialized_ = false;
     }
 
+    // Keeps foot history synced without integrating motion (used outside locomotion).
+    void syncFrozen(const std::array<core::Point3D, 6>& feetBodyFrame,
+                    const std::array<bool, 6>& stanceMask) noexcept {
+        prevFeetBody_ = feetBodyFrame;
+        prevStanceMask_ = stanceMask;
+        state_.vx = 0.0;
+        state_.vy = 0.0;
+        state_.wz = 0.0;
+        initialized_ = true;
+    }
+
     // Call BEFORE engine_->update() so stanceMask matches the interval that just elapsed.
     void update(double dt,
                 const std::array<core::Point3D, 6>& feetBodyFrame,

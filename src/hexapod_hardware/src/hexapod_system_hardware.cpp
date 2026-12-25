@@ -1,6 +1,7 @@
 #include "hexapod_hardware/hexapod_system_hardware.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -9,6 +10,17 @@
 #include "pluginlib/class_list_macros.hpp"
 
 namespace hexapod::hardware {
+
+HexapodSystemHardware::~HexapodSystemHardware() {
+    stopDiagThread();
+}
+
+void HexapodSystemHardware::stopDiagThread() noexcept {
+    if (diagThread_.joinable()) {
+        diagThread_.request_stop();
+        diagThread_.join();
+    }
+}
 
 void HexapodSystemHardware::getJointLimits(const std::string& jointName, double& lower, double& upper) noexcept {
     if (jointName.find("coxa") != std::string::npos) {
@@ -67,6 +79,14 @@ hardware_interface::CallbackReturn HexapodSystemHardware::on_init(
     if (const auto it = info_.hardware_parameters.find("shutdown_on_fault");
         it != info_.hardware_parameters.end()) {
         shutdownOnFault_ = (it->second == "true" || it->second == "1");
+    }
+    if (const auto it = info_.hardware_parameters.find("command_watchdog_topic");
+        it != info_.hardware_parameters.end()) {
+        commandWatchdogTopic_ = it->second;
+    }
+    if (const auto it = info_.hardware_parameters.find("command_watchdog_timeout_sec");
+        it != info_.hardware_parameters.end()) {
+        commandWatchdogTimeoutSec_ = std::max(0.0, std::stod(it->second));
     }
 
     for (size_t i = 0; i < kNumJoints; ++i) {
@@ -156,6 +176,43 @@ hardware_interface::CallbackReturn HexapodSystemHardware::on_configure(
             kv.value.reserve(32);
         }
         diagPublisher_->msg_.status.push_back(std::move(status));
+
+        estopService_ = diagNode_->create_service<std_srvs::srv::Trigger>(
+            "/hexapod/estop",
+            [this](const std::shared_ptr<std_srvs::srv::Trigger::Request> /*req*/,
+                   std::shared_ptr<std_srvs::srv::Trigger::Response> res) {
+                estopRequested_.store(true, std::memory_order_release);
+                res->success = true;
+                res->message = "Emergency stop requested: servo torque will be disabled.";
+            });
+
+        resetSafetyService_ = diagNode_->create_service<std_srvs::srv::Trigger>(
+            "/hexapod/reset_safety",
+            [this](const std::shared_ptr<std_srvs::srv::Trigger::Request> /*req*/,
+                   std::shared_ptr<std_srvs::srv::Trigger::Response> res) {
+                resetSafetyRequested_.store(true, std::memory_order_release);
+                res->success = true;
+                res->message = "Safety reset requested: torque will be re-enabled at current position.";
+            });
+
+        if (!commandWatchdogTopic_.empty() && commandWatchdogTimeoutSec_ > 0.0) {
+            commandWatchdogSub_ = diagNode_->create_subscription<std_msgs::msg::Float64MultiArray>(
+                commandWatchdogTopic_, 10,
+                [this](const std_msgs::msg::Float64MultiArray::SharedPtr /*msg*/) {
+                    lastCommandNs_.store(steadyClock_->now().nanoseconds(), std::memory_order_release);
+                    hasReceivedCommand_.store(true, std::memory_order_release);
+                });
+        }
+
+        diagThread_ = std::jthread([this](std::stop_token stoken) {
+            rclcpp::executors::SingleThreadedExecutor executor;
+            executor.add_node(diagNode_);
+            while (!stoken.stop_requested() && rclcpp::ok()) {
+                executor.spin_some(std::chrono::milliseconds(50));
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            }
+            executor.remove_node(diagNode_);
+        });
     }
 
     RCLCPP_INFO(logger_, "Serial port '%s' opened and Sts3215Bus configured.", serialPortName_.c_str());
@@ -164,6 +221,7 @@ hardware_interface::CallbackReturn HexapodSystemHardware::on_configure(
 
 hardware_interface::CallbackReturn HexapodSystemHardware::on_cleanup(
     const rclcpp_lifecycle::State& /*previous_state*/) {
+    stopDiagThread();
     if (bus_) {
         for (size_t i = 0; i < kNumJoints; ++i) {
             (void)bus_->setTorqueEnable(jointConfigs_[i].servoId, false);
@@ -173,6 +231,9 @@ hardware_interface::CallbackReturn HexapodSystemHardware::on_cleanup(
     if (serialPort_.isOpen()) {
         serialPort_.close();
     }
+    commandWatchdogSub_.reset();
+    resetSafetyService_.reset();
+    estopService_.reset();
     diagPublisher_.reset();
     diagNode_.reset();
     return hardware_interface::CallbackReturn::SUCCESS;
@@ -185,9 +246,14 @@ hardware_interface::CallbackReturn HexapodSystemHardware::on_activate(
     }
 
     safetyTripped_.store(false, std::memory_order_release);
+    estopActive_.store(false, std::memory_order_release);
+    estopRequested_.store(false, std::memory_order_release);
+    resetSafetyRequested_.store(false, std::memory_order_release);
+    hasReceivedCommand_.store(false, std::memory_order_release);
     torqueCutApplied_ = false;
     voltageDebounceCounter_ = 0;
     servoFaultCounters_.fill(0);
+    servoVoltageCounters_.fill(0);
     telemetryIndex_ = 0;
     lastDiagPublishTime_ = steadyClock_->now();
 
@@ -348,10 +414,13 @@ hardware_interface::return_type HexapodSystemHardware::read(
                                 (health.hardwareErrorFlags != 0U);
 
         voltageDebounceCounter_ = underVoltage ? (voltageDebounceCounter_ + 1U) : 0U;
+        servoVoltageCounters_[telemetryIndex_] =
+            underVoltage ? (servoVoltageCounters_[telemetryIndex_] + 1U) : 0U;
         servoFaultCounters_[telemetryIndex_] =
             servoFault ? (servoFaultCounters_[telemetryIndex_] + 1U) : 0U;
 
         if (voltageDebounceCounter_ >= faultDebounceCount_ ||
+            servoVoltageCounters_[telemetryIndex_] >= faultDebounceCount_ ||
             servoFaultCounters_[telemetryIndex_] >= faultDebounceCount_) {
             lastFaultServoId_ = targetId;
             lastFaultVoltageV_ = health.voltageVolts;
@@ -372,7 +441,28 @@ hardware_interface::return_type HexapodSystemHardware::write(
         return hardware_interface::return_type::ERROR;
     }
 
-    if (safetyTripped_.load(std::memory_order_acquire) && shutdownOnFault_) {
+    if (estopRequested_.exchange(false, std::memory_order_acq_rel)) {
+        estopActive_.store(true, std::memory_order_release);
+        safetyTripped_.store(true, std::memory_order_release);
+        torqueCutApplied_ = false;
+    }
+
+    if (resetSafetyRequested_.exchange(false, std::memory_order_acq_rel)) {
+        safetyTripped_.store(false, std::memory_order_release);
+        estopActive_.store(false, std::memory_order_release);
+        voltageDebounceCounter_ = 0;
+        servoFaultCounters_.fill(0);
+        servoVoltageCounters_.fill(0);
+        torqueCutApplied_ = false;
+        for (size_t i = 0; i < kNumJoints; ++i) {
+            hwCommands_[i] = hwStatesPos_[i];
+            (void)bus_->setTorqueEnable(servoIdsScratch_[i], true);
+        }
+        RCLCPP_INFO(logger_, "Safety reset applied: torque re-enabled at current measured positions.");
+    }
+
+    if (estopActive_.load(std::memory_order_acquire) ||
+        (safetyTripped_.load(std::memory_order_acquire) && shutdownOnFault_)) {
         if (!torqueCutApplied_) {
             for (size_t i = 0; i < kNumJoints; ++i) {
                 (void)bus_->setTorqueEnable(servoIdsScratch_[i], false);
@@ -381,15 +471,29 @@ hardware_interface::return_type HexapodSystemHardware::write(
         }
         RCLCPP_ERROR_THROTTLE(
             logger_, *steadyClock_, 2000,
-            "SAFETY TRIPPED on servo ID %u (voltage=%.1fV, temp=%uC, err=0x%02X): torque disabled!",
+            "SAFETY/ESTOP TRIPPED (servo ID %u, voltage=%.1fV, temp=%uC, err=0x%02X): torque disabled!",
             lastFaultServoId_, lastFaultVoltageV_, lastFaultTempC_, lastFaultErrMask_);
         return hardware_interface::return_type::OK;
     }
 
+    bool watchdogTimedOut = false;
+    if (commandWatchdogTimeoutSec_ > 0.0 && hasReceivedCommand_.load(std::memory_order_acquire)) {
+        const int64_t ageNs = steadyClock_->now().nanoseconds() - lastCommandNs_.load(std::memory_order_acquire);
+        const int64_t timeoutNs = static_cast<int64_t>(commandWatchdogTimeoutSec_ * 1e9);
+        if (ageNs > timeoutNs) {
+            watchdogTimedOut = true;
+            RCLCPP_ERROR_THROTTLE(
+                logger_, *steadyClock_, 2000,
+                "Hardware command watchdog timed out (>%.2fs): holding measured positions.",
+                commandWatchdogTimeoutSec_);
+        }
+    }
+
     for (size_t i = 0; i < kNumJoints; ++i) {
-        const double cmdRad = std::isfinite(hwCommands_[i])
-                                  ? std::clamp(hwCommands_[i], lowerLimits_[i], upperLimits_[i])
-                                  : hwStatesPos_[i];
+        const double rawCmd = (watchdogTimedOut || !std::isfinite(hwCommands_[i]))
+                                  ? hwStatesPos_[i]
+                                  : hwCommands_[i];
+        const double cmdRad = std::clamp(rawCmd, lowerLimits_[i], upperLimits_[i]);
         const uint16_t rawTicks = Sts3215Bus::jointRadToTicks(cmdRad, jointConfigs_[i]);
         goalTicksScratch_[i] = std::clamp(rawTicks, kMinSafeTicks, kMaxSafeTicks);
     }

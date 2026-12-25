@@ -292,22 +292,40 @@ bool Sts3215Bus::syncReadFeedback(std::span<const uint8_t> servoIds,
         }
     }
 
-    // 2. Fallback to sequential Read (0x02) for any servo that did not respond to SyncRead
+    // 2. Bounded sequential Read (0x02) fallback for servos that did not respond to SyncRead.
+    // Caps probes per cycle and aborts on first failed read to prevent stalling the RT loop on bus disconnect.
     bool allValid = true;
-    std::array<uint8_t, Sts3215Protocol::kFeedbackBlockLength> seqParams{};
+    size_t missingCount = 0;
     for (size_t i = 0; i < n; ++i) {
-        if (outFeedback[i].valid) {
-            continue;
+        if (!outFeedback[i].valid) {
+            ++missingCount;
         }
-        if (readBytes(servoIds[i], Sts3215Protocol::kRegPresentPosition,
-                      Sts3215Protocol::kFeedbackBlockLength, seqParams)) {
-            outFeedback[i].rawPositionTicks = Sts3215Protocol::unpackU16LE(seqParams[0], seqParams[1]);
-            outFeedback[i].rawSpeed = Sts3215Protocol::unpackU16LE(seqParams[2], seqParams[3]);
-            outFeedback[i].rawLoad = Sts3215Protocol::unpackU16LE(seqParams[4], seqParams[5]);
-            outFeedback[i].valid = true;
-        } else {
-            allValid = false;
+    }
+
+    if (missingCount > 0) {
+        allValid = false;
+        std::array<uint8_t, Sts3215Protocol::kFeedbackBlockLength> seqParams{};
+        size_t probesDone = 0;
+        for (size_t offset = 0; offset < n && probesDone < kMaxSequentialFallbackPerCycle; ++offset) {
+            const size_t i = (fallbackStartIndex_ + offset) % n;
+            if (outFeedback[i].valid) {
+                continue;
+            }
+            ++probesDone;
+            if (readBytes(servoIds[i], Sts3215Protocol::kRegPresentPosition,
+                          Sts3215Protocol::kFeedbackBlockLength, seqParams)) {
+                outFeedback[i].rawPositionTicks = Sts3215Protocol::unpackU16LE(seqParams[0], seqParams[1]);
+                outFeedback[i].rawSpeed = Sts3215Protocol::unpackU16LE(seqParams[2], seqParams[3]);
+                outFeedback[i].rawLoad = Sts3215Protocol::unpackU16LE(seqParams[4], seqParams[5]);
+                outFeedback[i].valid = true;
+                --missingCount;
+            } else {
+                // Stop probing immediately on timeout/disconnect so RT loop stays responsive
+                break;
+            }
         }
+        fallbackStartIndex_ = (fallbackStartIndex_ + kMaxSequentialFallbackPerCycle) % n;
+        allValid = (missingCount == 0);
     }
 
     return allValid;

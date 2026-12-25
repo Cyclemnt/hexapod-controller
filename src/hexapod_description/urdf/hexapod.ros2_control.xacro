@@ -2,7 +2,7 @@
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro">
 
   <xacro:macro name="hexapod_ros2_control"
-               params="name use_sim:=true serial_port:='' baud_rate:=1000000 max_torque_nm:=3.0 read_timeout_ms:=12 half_duplex_echo:=auto min_voltage_v:=6.5 max_temperature_c:=70 fault_debounce_count:=3 shutdown_on_fault:=true hardware_params_file:=''">
+               params="name use_sim:=true serial_port:='' baud_rate:=1000000 max_torque_nm:=3.0 read_timeout_ms:=12 half_duplex_echo:=auto min_voltage_v:=6.5 max_temperature_c:=70 fault_debounce_count:=3 shutdown_on_fault:=true command_watchdog_topic:='' command_watchdog_timeout_sec:=0.0 hardware_params_file:=''">
     <xacro:property name="has_hw_yaml" value="${hardware_params_file != ''}"/>
     <xacro:if value="${has_hw_yaml}">
       <xacro:property name="hw_cfg" value="${xacro.load_yaml(hardware_params_file)}"/>
@@ -15,6 +15,8 @@
       <xacro:property name="eff_max_temp" value="${hw_cfg['max_temperature_c'] if 'max_temperature_c' in hw_cfg else max_temperature_c}"/>
       <xacro:property name="eff_debounce" value="${hw_cfg['fault_debounce_count'] if 'fault_debounce_count' in hw_cfg else fault_debounce_count}"/>
       <xacro:property name="eff_shutdown" value="${hw_cfg['shutdown_on_fault'] if 'shutdown_on_fault' in hw_cfg else shutdown_on_fault}"/>
+      <xacro:property name="eff_wd_topic" value="${hw_cfg['command_watchdog_topic'] if 'command_watchdog_topic' in hw_cfg else command_watchdog_topic}"/>
+      <xacro:property name="eff_wd_timeout" value="${hw_cfg['command_watchdog_timeout_sec'] if 'command_watchdog_timeout_sec' in hw_cfg else command_watchdog_timeout_sec}"/>
     </xacro:if>
     <xacro:unless value="${has_hw_yaml}">
       <xacro:property name="eff_serial_port" value="${serial_port if serial_port != '' else '/dev/ttyAMA0'}"/>
@@ -26,6 +28,8 @@
       <xacro:property name="eff_max_temp" value="${max_temperature_c}"/>
       <xacro:property name="eff_debounce" value="${fault_debounce_count}"/>
       <xacro:property name="eff_shutdown" value="${shutdown_on_fault}"/>
+      <xacro:property name="eff_wd_topic" value="${command_watchdog_topic}"/>
+      <xacro:property name="eff_wd_timeout" value="${command_watchdog_timeout_sec}"/>
     </xacro:unless>
 
     <ros2_control name="${name}" type="system">
@@ -44,6 +48,8 @@
           <param name="max_temperature_c">${eff_max_temp}</param>
           <param name="fault_debounce_count">${eff_debounce}</param>
           <param name="shutdown_on_fault">${eff_shutdown}</param>
+          <param name="command_watchdog_topic">${eff_wd_topic}</param>
+          <param name="command_watchdog_timeout_sec">${eff_wd_timeout}</param>
         </xacro:unless>
       </hardware>
 

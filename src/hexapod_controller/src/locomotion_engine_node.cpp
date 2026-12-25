@@ -57,7 +57,6 @@ void LocomotionEngineNode::initParameters() {
     jointStatesTopic_ = declare_parameter<std::string>("joint_states_topic", "/joint_states");
     imuTopic_ = declare_parameter<std::string>("imu_topic", "/imu/data");
     bodyPoseTopic_ = declare_parameter<std::string>("body_pose_topic", "/hexapod/body_pose_cmd");
-    bodyTwistTopic_ = declare_parameter<std::string>("body_twist_topic", "/hexapod/body_twist_cmd");
     odomTopic_ = declare_parameter<std::string>("odom_topic", "/odom");
     odomFrameId_ = declare_parameter<std::string>("odom_frame_id", "odom");
     baseFrameId_ = declare_parameter<std::string>("base_frame_id", "base_footprint");
@@ -69,6 +68,8 @@ void LocomotionEngineNode::initParameters() {
     standingHeight_ = declare_parameter<double>("standing_height", -0.100859);
     stanceRadius_ = declare_parameter<double>("stance_radius", 0.135);
     standingTransitionTimeSec_ = declare_parameter<double>("standing_transition_time_sec", 2.5);
+    bodyPoseFilterTauSec_ = declare_parameter<double>("body_pose_filter_tau_sec", 0.12);
+    minFootSeparation_ = declare_parameter<double>("min_foot_separation", 0.080);
     autoStand_ = declare_parameter<bool>("auto_stand", true);
 
     // Gait parameters
@@ -83,12 +84,14 @@ void LocomotionEngineNode::initParameters() {
     stepHeightBoost_ = declare_parameter<double>("step_height_boost", 0.025);
 
     // Proprioceptive contact detection thresholds
-    effortThreshold_ = declare_parameter<double>("effort_threshold", 1.0);
-    criticalEffortThreshold_ = declare_parameter<double>("critical_effort_threshold", 1.8);
+    enableContactDetection_ = declare_parameter<bool>("enable_contact_detection", false);
+    effortThreshold_ = declare_parameter<double>("effort_threshold", 0.55);
+    criticalEffortThreshold_ = declare_parameter<double>("critical_effort_threshold", 0.95);
     trackingErrorThresholdRad_ = declare_parameter<double>("tracking_error_threshold_rad", 0.06);
-    obstacleEffortThreshold_ = declare_parameter<double>("obstacle_effort_threshold", 1.5);
+    obstacleEffortThreshold_ = declare_parameter<double>("obstacle_effort_threshold", 1.20);
 
     // Terrain estimation & IMU fusion
+    enableTerrainAdaptation_ = declare_parameter<bool>("enable_terrain_adaptation", false);
     imuWeight_ = declare_parameter<double>("imu_weight", 0.30);
     maxTiltAngleRad_ = declare_parameter<double>("max_tilt_angle_rad", 0.35);
     maxComShiftM_ = declare_parameter<double>("max_com_shift_m", 0.035);
@@ -113,6 +116,9 @@ void LocomotionEngineNode::initEngine() {
     config.targetStandingHeight = standingHeight_;
     config.stanceRadius = stanceRadius_;
     config.standingTransitionTimeSec = standingTransitionTimeSec_;
+    config.bodyPoseFilterTauSec = bodyPoseFilterTauSec_;
+    config.minFootSeparation = minFootSeparation_;
+    config.enableTerrainAdaptation = enableTerrainAdaptation_;
 
     if (gaitType_ == "quadruped") {
         config.gaitConfig = core::GaitConfig::createQuadruped(cyclePeriodSec_);
@@ -145,6 +151,7 @@ void LocomotionEngineNode::initEngine() {
     config.legConfig.swingConfig.maxProbingDistance = maxProbingDist_;
     config.legConfig.stepHeightBoost = stepHeightBoost_;
 
+    config.legConfig.contactConfig.enabled = enableContactDetection_;
     config.legConfig.contactConfig.effortThreshold = effortThreshold_;
     config.legConfig.contactConfig.criticalEffortThreshold = criticalEffortThreshold_;
     config.legConfig.contactConfig.trackingErrorThresholdRad = trackingErrorThresholdRad_;
@@ -186,10 +193,6 @@ void LocomotionEngineNode::initInterfaces() {
     bodyPoseSubscriber_ = create_subscription<geometry_msgs::msg::Pose>(
         bodyPoseTopic_, 10,
         [this](const geometry_msgs::msg::Pose::SharedPtr msg) { bodyPoseCallback(msg); });
-
-    bodyTwistSubscriber_ = create_subscription<geometry_msgs::msg::Twist>(
-        bodyTwistTopic_, 10,
-        [this](const geometry_msgs::msg::Twist::SharedPtr msg) { bodyTwistCallback(msg); });
 
     standService_ = create_service<std_srvs::srv::Trigger>(
         "/hexapod/stand",
@@ -264,14 +267,23 @@ void LocomotionEngineNode::updateAndPublishOdometry(const rclcpp::Time& stamp, d
         return;
     }
 
-    std::array<core::Point3D, 6> feetBodyFrame{};
+    std::array<core::Point3D, 6> feetLevelFrame{};
     std::array<bool, 6> stanceMask{};
+    const core::BodyPoseCommand tiltOnly{
+        .roll = hasImu_ ? latestImuRoll_ : 0.0,
+        .pitch = hasImu_ ? latestImuPitch_ : 0.0,
+    };
     for (size_t i = 0; i < 6; ++i) {
-        feetBodyFrame[i] = engine_->getLeg(i).getCurrentFootInBodyFrame();
+        const core::Point3D footBody = engine_->getLeg(i).getCurrentFootInBodyFrame();
+        feetLevelFrame[i] = hasImu_ ? tiltOnly.applyBodyFk(footBody) : footBody;
         stanceMask[i] = engine_->getLegController(i).isStance();
     }
 
-    odometry_.update(dt, feetBodyFrame, stanceMask);
+    if (engine_->isLocomoting()) {
+        odometry_.update(dt, feetLevelFrame, stanceMask);
+    } else {
+        odometry_.syncFrozen(feetLevelFrame, stanceMask);
+    }
     const auto& state = odometry_.getState();
 
     const double halfYaw = 0.5 * state.yaw;
@@ -406,6 +418,9 @@ void LocomotionEngineNode::imuCallback(const sensor_msgs::msg::Imu::SharedPtr ms
     double yaw = 0.0;
     quaternionToEuler(msg->orientation.x, msg->orientation.y, msg->orientation.z, msg->orientation.w,
                       roll, pitch, yaw);
+    latestImuRoll_ = roll;
+    latestImuPitch_ = pitch;
+    hasImu_ = true;
     engine_->setImuOrientation(roll, pitch, yaw);
 }
 
@@ -424,19 +439,7 @@ void LocomotionEngineNode::bodyPoseCallback(const geometry_msgs::msg::Pose::Shar
     poseCmd.pitch = std::clamp(pitch, -0.35, 0.35);
     poseCmd.yaw = std::clamp(yaw, -0.40, 0.40);
 
-    currentBodyPose_ = poseCmd;
     engine_->setBodyPoseCommand(poseCmd);
-}
-
-void LocomotionEngineNode::bodyTwistCallback(const geometry_msgs::msg::Twist::SharedPtr msg) {
-    currentBodyPose_.x = std::clamp(currentBodyPose_.x + msg->linear.x * 0.01, -0.050, 0.050);
-    currentBodyPose_.y = std::clamp(currentBodyPose_.y + msg->linear.y * 0.01, -0.050, 0.050);
-    currentBodyPose_.z = std::clamp(currentBodyPose_.z + msg->linear.z * 0.01, -0.040, 0.040);
-    currentBodyPose_.roll = std::clamp(currentBodyPose_.roll + msg->angular.x * 0.02, -0.35, 0.35);
-    currentBodyPose_.pitch = std::clamp(currentBodyPose_.pitch + msg->angular.y * 0.02, -0.35, 0.35);
-    currentBodyPose_.yaw = std::clamp(currentBodyPose_.yaw + msg->angular.z * 0.02, -0.40, 0.40);
-
-    engine_->setBodyPoseCommand(currentBodyPose_);
 }
 
 void LocomotionEngineNode::handleStandService(

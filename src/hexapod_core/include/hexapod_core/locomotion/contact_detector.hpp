@@ -6,11 +6,12 @@
 namespace hexapod::core {
 
 struct ContactDetectorConfig {
-    double effortThreshold{1.0};                 // Moderate joint effort threshold (Nm)
+    bool enabled{false};                         // Master enable for proprioceptive contact/obstacle detection
+    double effortThreshold{0.55};                // Moderate joint effort threshold (Nm)
     double trackingErrorThresholdRad{0.06};      // Significant tracking error threshold (~3.5 deg)
-    double criticalEffortThreshold{1.8};         // Critical effort threshold indicating direct hard impact (Nm)
+    double criticalEffortThreshold{0.95};        // Critical effort threshold indicating direct hard impact (Nm)
     double minSwingDurationSec{0.08};            // Blanking window after liftoff (seconds)
-    double obstacleEffortThreshold{1.5};         // Effort threshold on coxa/femur during swing forward
+    double obstacleEffortThreshold{1.20};        // Effort threshold on coxa/femur during swing forward
 };
 
 // Proprioceptive contact and collision detector based on joint load and tracking error

@@ -74,18 +74,23 @@ void LegLocomotionController::update(double dt, const Leg& leg, const Point3D& m
     obstacleReflexTriggered_ = false;
 
     // Lateral / flank obstacle jam detection via sustained coxa overload + tracking error
-    const Joint& coxa = leg.getCoxaJoint();
-    const double coxaEffort = std::abs(coxa.getPresentEffort());
-    const double coxaErr = std::abs(coxa.getTargetAngle() - coxa.getPresentAngle());
-    const double clampedDt = std::max(0.0, dt);
-    if (coxaEffort >= config_.contactConfig.obstacleEffortThreshold &&
-        coxaErr >= config_.contactConfig.trackingErrorThresholdRad) {
-        coxaJamTimer_ += clampedDt;
+    if (config_.contactConfig.enabled) {
+        const Joint& coxa = leg.getCoxaJoint();
+        const double coxaEffort = std::abs(coxa.getPresentEffort());
+        const double coxaErr = std::abs(coxa.getTargetAngle() - coxa.getPresentAngle());
+        const double clampedDt = std::max(0.0, dt);
+        if (coxaEffort >= config_.contactConfig.obstacleEffortThreshold &&
+            coxaErr >= config_.contactConfig.trackingErrorThresholdRad) {
+            coxaJamTimer_ += clampedDt;
+        } else {
+            coxaJamTimer_ = std::max(0.0, coxaJamTimer_ - 2.0 * clampedDt);
+        }
+        constexpr double kSideBlockDebounceSec = 0.15;
+        sideBlocked_ = (coxaJamTimer_ >= kSideBlockDebounceSec);
     } else {
-        coxaJamTimer_ = std::max(0.0, coxaJamTimer_ - 2.0 * clampedDt);
+        coxaJamTimer_ = 0.0;
+        sideBlocked_ = false;
     }
-    constexpr double kSideBlockDebounceSec = 0.15;
-    sideBlocked_ = (coxaJamTimer_ >= kSideBlockDebounceSec);
 
     const bool probingEnabled =
         (config_.swingConfig.maxProbingDistance > 1e-6 &&

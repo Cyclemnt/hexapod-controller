@@ -55,13 +55,8 @@ bool Bno055Driver::initialize() {
     sleepMs(10);
 
     // 3. Units: m/s^2 (100 LSB), deg/s (16 LSB), Android/ROS quaternion (16384 LSB)
+    // Mounting orientation is handled solely via mount_rpy_deg in Bno055ImuNode.
     if (!i2cBus_.writeRegister(kRegUnitSel, kUnitSelDefault)) {
-        return false;
-    }
-
-    // 3b. Axis remap: flip X and Z, keep Y (180 deg rotation around Y)
-    if (!i2cBus_.writeRegister(kRegAxisMapConfig, kAxisMapConfigDefault) ||
-        !i2cBus_.writeRegister(kRegAxisMapSign, kAxisMapSignFlipXZ)) {
         return false;
     }
 

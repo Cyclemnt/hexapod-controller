@@ -16,8 +16,18 @@ LocomotionEngine::LocomotionEngine(const LocomotionEngineConfig& config) noexcep
       gaitScheduler_(config.gaitConfig),
       terrainEstimator_(config.terrainConfig) {
     const AnalyticalLegKinematics kinematics(HexapodGeometry::getDefaultLegDimensions());
-    const JointLimits limits{};
-    const JointCalibration calib{};
+    const JointLimits coxaLimits{
+        .minAngleRad = -HexapodGeometry::kCoxaLimitRad,
+        .maxAngleRad = HexapodGeometry::kCoxaLimitRad,
+    };
+    const JointLimits femurLimits{
+        .minAngleRad = -HexapodGeometry::kFemurLimitRad,
+        .maxAngleRad = HexapodGeometry::kFemurLimitRad,
+    };
+    const JointLimits tibiaLimits{
+        .minAngleRad = -HexapodGeometry::kTibiaLimitRad,
+        .maxAngleRad = HexapodGeometry::kTibiaLimitRad,
+    };
 
     for (size_t i = 0; i < kNumLegs; ++i) {
         const auto mounting = HexapodGeometry::getLegMountingByIndex(static_cast<uint8_t>(i));
@@ -25,9 +35,9 @@ LocomotionEngine::LocomotionEngine(const LocomotionEngineConfig& config) noexcep
             static_cast<uint8_t>(i),
             mounting,
             kinematics,
-            Joint(static_cast<uint8_t>(i * 3 + 1), limits, calib),
-            Joint(static_cast<uint8_t>(i * 3 + 2), limits, calib),
-            Joint(static_cast<uint8_t>(i * 3 + 3), limits, calib));
+            Joint(static_cast<uint8_t>(i * 3 + 1), coxaLimits),
+            Joint(static_cast<uint8_t>(i * 3 + 2), femurLimits),
+            Joint(static_cast<uint8_t>(i * 3 + 3), tibiaLimits));
         legControllers_[i] = LegLocomotionController(static_cast<uint8_t>(i), config.legConfig);
     }
 
@@ -65,8 +75,31 @@ bool LocomotionEngine::isVelocityCommandZero() const noexcept {
 }
 
 BodyPoseCommand LocomotionEngine::updateTerrainAndPose(double dt) noexcept {
-    const double worldImuRoll = imuRoll_ - (filteredTerrainRoll_ + userBodyPose_.roll);
-    const double worldImuPitch = imuPitch_ - (filteredTerrainPitch_ + userBodyPose_.pitch);
+    // Smooth user body pose command to avoid step jerks on all 18 servos
+    const double clampedDt = std::max(0.0, dt);
+    if (config_.bodyPoseFilterTauSec > 1e-4) {
+        const double poseAlpha = 1.0 - std::exp(-clampedDt / config_.bodyPoseFilterTauSec);
+        smoothedUserBodyPose_.x += poseAlpha * (userBodyPose_.x - smoothedUserBodyPose_.x);
+        smoothedUserBodyPose_.y += poseAlpha * (userBodyPose_.y - smoothedUserBodyPose_.y);
+        smoothedUserBodyPose_.z += poseAlpha * (userBodyPose_.z - smoothedUserBodyPose_.z);
+        smoothedUserBodyPose_.roll += poseAlpha * (userBodyPose_.roll - smoothedUserBodyPose_.roll);
+        smoothedUserBodyPose_.pitch += poseAlpha * (userBodyPose_.pitch - smoothedUserBodyPose_.pitch);
+        smoothedUserBodyPose_.yaw += poseAlpha * (userBodyPose_.yaw - smoothedUserBodyPose_.yaw);
+    } else {
+        smoothedUserBodyPose_ = userBodyPose_;
+    }
+
+    if (!config_.enableTerrainAdaptation) {
+        latestTerrainEstimate_ = TerrainEstimate{};
+        filteredTerrainRoll_ = 0.0;
+        filteredTerrainPitch_ = 0.0;
+        previousEffPose_ = smoothedUserBodyPose_;
+        return smoothedUserBodyPose_;
+    }
+
+    // Open-loop world slope estimate: subtract commanded chassis attitude from body-frame IMU
+    const double worldImuRoll = imuRoll_ - (filteredTerrainRoll_ + smoothedUserBodyPose_.roll);
+    const double worldImuPitch = imuPitch_ - (filteredTerrainPitch_ + smoothedUserBodyPose_.pitch);
 
     latestTerrainEstimate_ = terrainEstimator_.estimate(
         std::span<const Point3D>(lastGroundFeetNominal_.data(), kNumLegs),
@@ -74,13 +107,13 @@ BodyPoseCommand LocomotionEngine::updateTerrainAndPose(double dt) noexcept {
 
     // Smooth attitude compensation with 150 ms first-order low-pass filter
     constexpr double kAttitudeTauSec = 0.15;
-    const double alpha = 1.0 - std::exp(-std::max(0.0, dt) / kAttitudeTauSec);
+    const double alpha = 1.0 - std::exp(-clampedDt / kAttitudeTauSec);
     if (latestTerrainEstimate_.valid) {
         filteredTerrainRoll_ += alpha * (latestTerrainEstimate_.attitudeCompensation.roll - filteredTerrainRoll_);
         filteredTerrainPitch_ += alpha * (latestTerrainEstimate_.attitudeCompensation.pitch - filteredTerrainPitch_);
     }
 
-    BodyPoseCommand effPose = userBodyPose_;
+    BodyPoseCommand effPose = smoothedUserBodyPose_;
     if (latestTerrainEstimate_.valid) {
         effPose.roll += filteredTerrainRoll_;
         effPose.pitch += filteredTerrainPitch_;
@@ -92,29 +125,59 @@ BodyPoseCommand LocomotionEngine::updateTerrainAndPose(double dt) noexcept {
     return effPose;
 }
 
-void LocomotionEngine::applyLegTargetWithClamp(size_t legIndex, const Point3D& targetBody) noexcept {
-    Leg& leg = legs_[legIndex];
-    if (leg.setTargetInBodyFrame(targetBody)) {
+void LocomotionEngine::enforceFootSeparation(std::array<Point3D, kNumLegs>& targetsBody) const noexcept {
+    const double minSep = config_.minFootSeparation;
+    if (minSep <= 1e-4) {
         return;
     }
+    const double minSepSq = minSep * minSep;
 
-    // Clamp into reachable workspace so a leg never freezes mid-step on extreme poses
-    Point3D legPt = leg.getMounting().getTransform().inverseTransformPoint(targetBody);
-    const auto& dims = leg.getKinematics().getDimensions();
-    const double rXY = std::hypot(legPt.x, legPt.y);
-    const double radial = rXY - dims.coxaLength;
-    const double dist = std::hypot(radial, legPt.z);
-    const double effTibia = std::hypot(dims.tibiaFootX, dims.tibiaFootZ);
-    const double maxReach = (dims.femurLength + effTibia) * 0.98;
-    if (dist > maxReach && dist > 1e-6) {
-        const double scale = maxReach / dist;
-        const double newRXY = dims.coxaLength + radial * scale;
-        if (rXY > 1e-6) {
-            legPt.x *= newRXY / rXY;
-            legPt.y *= newRXY / rXY;
+    // Push adjacent foot pairs symmetrically apart in XY if closer than minFootSeparation
+    for (size_t i = 0; i < kNumLegs; ++i) {
+        const size_t j = (i + 1) % kNumLegs;
+        const double dx = targetsBody[j].x - targetsBody[i].x;
+        const double dy = targetsBody[j].y - targetsBody[i].y;
+        const double distSq = dx * dx + dy * dy;
+        if (distSq < minSepSq) {
+            const double dist = std::sqrt(distSq);
+            const double push = 0.5 * (minSep - dist);
+            const double nx = (dist > 1e-6) ? (dx / dist) : 1.0;
+            const double ny = (dist > 1e-6) ? (dy / dist) : 0.0;
+            targetsBody[i].x -= nx * push;
+            targetsBody[i].y -= ny * push;
+            targetsBody[j].x += nx * push;
+            targetsBody[j].y += ny * push;
         }
-        legPt.z *= scale;
-        leg.setTargetInLegFrame(legPt);
+    }
+}
+
+void LocomotionEngine::applyLegTargets(std::array<Point3D, kNumLegs>& targetsBody) noexcept {
+    enforceFootSeparation(targetsBody);
+
+    for (size_t i = 0; i < kNumLegs; ++i) {
+        Leg& leg = legs_[i];
+        if (leg.setTargetInBodyFrame(targetsBody[i])) {
+            continue;
+        }
+
+        // Clamp into reachable workspace so a leg never freezes mid-step on extreme poses
+        Point3D legPt = leg.getMounting().getTransform().inverseTransformPoint(targetsBody[i]);
+        const auto& dims = leg.getKinematics().getDimensions();
+        const double rXY = std::hypot(legPt.x, legPt.y);
+        const double radial = rXY - dims.coxaLength;
+        const double dist = std::hypot(radial, legPt.z);
+        const double effTibia = std::hypot(dims.tibiaFootX, dims.tibiaFootZ);
+        const double maxReach = (dims.femurLength + effTibia) * 0.98;
+        if (dist > maxReach && dist > 1e-6) {
+            const double scale = maxReach / dist;
+            const double newRXY = dims.coxaLength + radial * scale;
+            if (rXY > 1e-6) {
+                legPt.x *= newRXY / rXY;
+                legPt.y *= newRXY / rXY;
+            }
+            legPt.z *= scale;
+            leg.setTargetInLegFrame(legPt);
+        }
     }
 }
 
@@ -243,12 +306,15 @@ void LocomotionEngine::updateStanding(double dt) noexcept {
         idleTimer_ = 0.0;
         stopCenteringSteps_.fill(0);
         gaitScheduler_.reset();
+        Point3D clampedLin = cmdLinearVel_;
+        Point3D clampedAng = cmdAngularVel_;
+        gaitScheduler_.clampVelocityForStepRadius(clampedLin, clampedAng, nominalFeetInBody_);
         for (size_t i = 0; i < kNumLegs; ++i) {
             if (gaitScheduler_.isSwing(i)) {
                 const Point3D measuredNominal = previousEffPose_.applyBodyFk(legs_[i].getCurrentFootInBodyFrame());
-                const Point3D target = gaitScheduler_.calculateTouchdownTarget(nominalFeetInBody_[i], cmdLinearVel_, cmdAngularVel_);
-                const Point3D liftStanceVel = gaitScheduler_.calculateStanceVelocity(cmdLinearVel_, cmdAngularVel_, measuredNominal);
-                const Point3D touchStanceVel = gaitScheduler_.calculateStanceVelocity(cmdLinearVel_, cmdAngularVel_, target);
+                const Point3D target = gaitScheduler_.calculateTouchdownTarget(nominalFeetInBody_[i], clampedLin, clampedAng);
+                const Point3D liftStanceVel = gaitScheduler_.calculateStanceVelocity(clampedLin, clampedAng, measuredNominal);
+                const Point3D touchStanceVel = gaitScheduler_.calculateStanceVelocity(clampedLin, clampedAng, target);
                 legControllers_[i].initiateSwing(measuredNominal, target, gaitScheduler_.getSwingDuration(),
                                                  liftStanceVel, touchStanceVel);
             }
@@ -264,9 +330,11 @@ void LocomotionEngine::updateStanding(double dt) noexcept {
     }
 
     const BodyPoseCommand effPose = updateTerrainAndPose(dt);
+    std::array<Point3D, kNumLegs> targetsBody{};
     for (size_t i = 0; i < kNumLegs; ++i) {
-        legs_[i].setTargetInBodyFrame(effPose.applyBodyIk(legControllers_[i].getStancePositionBodyFrame()));
+        targetsBody[i] = effPose.applyBodyIk(legControllers_[i].getStancePositionBodyFrame());
     }
+    applyLegTargets(targetsBody);
 }
 
 void LocomotionEngine::updateLocomotion(double dt) noexcept {
@@ -318,8 +386,15 @@ void LocomotionEngine::updateLocomotion(double dt) noexcept {
         }
     }
     const bool pauseMotion = isCmdZero || anySideBlocked;
-    const Point3D activeLinVel = pauseMotion ? Point3D{} : cmdLinearVel_;
-    const Point3D activeAngVel = pauseMotion ? Point3D{} : cmdAngularVel_;
+    Point3D activeLinVel = pauseMotion ? Point3D{} : cmdLinearVel_;
+    Point3D activeAngVel = pauseMotion ? Point3D{} : cmdAngularVel_;
+    if (!pauseMotion) {
+        std::array<Point3D, kNumLegs> currentFeet{};
+        for (size_t i = 0; i < kNumLegs; ++i) {
+            currentFeet[i] = legControllers_[i].getStancePositionBodyFrame();
+        }
+        gaitScheduler_.clampVelocityForStepRadius(activeLinVel, activeAngVel, currentFeet);
+    }
 
     // 1. Advance continuous gait scheduler
     gaitScheduler_.update(dt);
@@ -395,7 +470,7 @@ void LocomotionEngine::updateLocomotion(double dt) noexcept {
                 continue;
             }
             // Avoid pushing downward into an already heavily loaded foot on a rigid step
-            if (zStep < 0.0) {
+            if (zStep < 0.0 && config_.legConfig.contactConfig.enabled) {
                 const double maxEff = std::max(
                     std::abs(legs_[i].getFemurJoint().getPresentEffort()),
                     std::abs(legs_[i].getTibiaJoint().getPresentEffort()));
@@ -411,10 +486,12 @@ void LocomotionEngine::updateLocomotion(double dt) noexcept {
     // 4. Terrain estimation, attitude filtering, and posture superposition
     const BodyPoseCommand effPose = updateTerrainAndPose(dt);
 
-    // 5. Apply combined body posture transform to commanded leg targets
+    // 5. Apply combined body posture transform with self-collision & workspace clamping
+    std::array<Point3D, kNumLegs> targetsBody{};
     for (size_t i = 0; i < kNumLegs; ++i) {
-        applyLegTargetWithClamp(i, effPose.applyBodyIk(legControllers_[i].getTargetFootBodyFrame()));
+        targetsBody[i] = effPose.applyBodyIk(legControllers_[i].getTargetFootBodyFrame());
     }
+    applyLegTargets(targetsBody);
 }
 
 }  // namespace hexapod::core

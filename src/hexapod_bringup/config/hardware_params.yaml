@@ -11,6 +11,10 @@ max_temperature_c: 55    # Maximum allowed servo temperature (deg C)
 fault_debounce_count: 3  # Consecutive faulty readings before tripping safety
 shutdown_on_fault: true  # Cut torque on all 18 servos when safety trips
 
+# Optional command watchdog (holds measured position if controller crashes after first command)
+command_watchdog_topic: "/forward_position_controller/commands"
+command_watchdog_timeout_sec: 1.0
+
 # Joint-to-servo mapping (leg_0 = IDs 0,1,2 ... leg_5 = IDs 15,16,17)
 # Hypothèse : zero_offset en radians, raw = direction * cmd + zero_offset
 joints:

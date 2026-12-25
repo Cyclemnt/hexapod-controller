@@ -9,6 +9,10 @@ ContactDetector::ContactDetector(const ContactDetectorConfig& config) noexcept
     : config_(config) {}
 
 bool ContactDetector::detectTouchdown(const Leg& leg, double swingElapsedTime) const noexcept {
+    if (!config_.enabled) {
+        return false;
+    }
+
     // Blanking window: avoid false positives during early liftoff acceleration
     if (swingElapsedTime < config_.minSwingDurationSec) {
         return false;
@@ -34,6 +38,10 @@ bool ContactDetector::detectTouchdown(const Leg& leg, double swingElapsedTime) c
 }
 
 bool ContactDetector::detectObstacle(const Leg& leg, double swingElapsedTime, double apexTimeSec) const noexcept {
+    if (!config_.enabled) {
+        return false;
+    }
+
     // Obstacle reflex is monitored during ascending / advancing swing
     if (swingElapsedTime >= apexTimeSec) {
         return false;
