@@ -28,7 +28,9 @@ public:
     explicit SwingTrajectoryGenerator(const SwingConfig& config = SwingConfig{}) noexcept;
 
     // Resets and plans a full nominal swing trajectory from liftoff to target
-    void reset(const Point3D& liftoffPosition, const Point3D& targetPosition, double swingDurationSec) noexcept;
+    void reset(const Point3D& liftoffPosition, const Point3D& targetPosition, double swingDurationSec,
+               const Point3D& liftoffStanceVelocity = Point3D{},
+               const Point3D& touchdownStanceVelocity = Point3D{}) noexcept;
 
     // Evaluates the continuous C^2 trajectory state at elapsed time t
     [[nodiscard]] TrajectoryPoint evaluate(double elapsedTimeSec) const noexcept;
@@ -56,6 +58,8 @@ private:
     SwingConfig config_{};
     Point3D liftoffPosition_{};
     Point3D targetPosition_{};
+    Point3D liftoffStanceVel_{};
+    Point3D touchdownStanceVel_{};
     double swingDurationSec_{0.5};
     double apexTimeSec_{0.25};
     double apexZ_{0.0};

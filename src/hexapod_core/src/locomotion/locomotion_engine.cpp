@@ -210,7 +210,10 @@ void LocomotionEngine::updateStanding(double dt) noexcept {
                     ? previousEffPose_.applyBodyFk(legs_[i]->getCurrentFootInBodyFrame())
                     : legControllers_[i].getStancePositionBodyFrame();
                 const Point3D target = gaitScheduler_.calculateTouchdownTarget(nominalFeetInBody_[i], cmdLinearVel_, cmdAngularVel_);
-                legControllers_[i].initiateSwing(measuredNominal, target, gaitScheduler_.getSwingDuration());
+                const Point3D liftStanceVel = gaitScheduler_.calculateStanceVelocity(cmdLinearVel_, cmdAngularVel_, measuredNominal);
+                const Point3D touchStanceVel = gaitScheduler_.calculateStanceVelocity(cmdLinearVel_, cmdAngularVel_, target);
+                legControllers_[i].initiateSwing(measuredNominal, target, gaitScheduler_.getSwingDuration(),
+                                                 liftStanceVel, touchStanceVel);
             }
         }
         return;
@@ -348,7 +351,10 @@ void LocomotionEngine::updateLocomotion(double dt) noexcept {
         const bool allowLegLiftoff = !isCmdZero || legNeedsCentering[i];
         if (allowLegLiftoff && gaitScheduler_.hasLiftoffOccurred(i)) {
             const Point3D startNominal = legControllers_[i].getStancePositionBodyFrame();
-            legControllers_[i].initiateSwing(startNominal, plannedTouchdown, gaitScheduler_.getSwingDuration());
+            const Point3D liftStanceVel = gaitScheduler_.calculateStanceVelocity(activeLinVel, activeAngVel, startNominal);
+            const Point3D touchStanceVel = gaitScheduler_.calculateStanceVelocity(activeLinVel, activeAngVel, plannedTouchdown);
+            legControllers_[i].initiateSwing(startNominal, plannedTouchdown, gaitScheduler_.getSwingDuration(),
+                                             liftStanceVel, touchStanceVel);
             if (isCmdZero && legNeedsCentering[i]) {
                 stopCenteringSteps_[i] = 1;
             }

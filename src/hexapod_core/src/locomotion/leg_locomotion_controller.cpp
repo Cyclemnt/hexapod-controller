@@ -54,7 +54,9 @@ void LegLocomotionController::adjustStanceHeight(double dz) noexcept {
 
 void LegLocomotionController::initiateSwing(const Point3D& startPositionNominal,
                                             const Point3D& plannedTouchdownTarget,
-                                            double swingDurationSec) noexcept {
+                                            double swingDurationSec,
+                                            const Point3D& liftoffStanceVelocity,
+                                            const Point3D& touchdownStanceVelocity) noexcept {
     state_ = LegState::kSwing;
     swingElapsedTime_ = 0.0;
     earlyTouchdownTriggered_ = false;
@@ -62,7 +64,8 @@ void LegLocomotionController::initiateSwing(const Point3D& startPositionNominal,
     sideBlocked_ = false;
     coxaJamTimer_ = 0.0;
 
-    trajectoryGen_.reset(startPositionNominal, plannedTouchdownTarget, swingDurationSec);
+    trajectoryGen_.reset(startPositionNominal, plannedTouchdownTarget, swingDurationSec,
+                         liftoffStanceVelocity, touchdownStanceVelocity);
     targetFootBodyFrame_ = startPositionNominal;
 }
 

@@ -41,7 +41,9 @@ public:
 
     // Commands liftoff transition into swing from nominal start position
     void initiateSwing(const Point3D& startPositionNominal, const Point3D& plannedTouchdownTarget,
-                       double swingDurationSec) noexcept;
+                       double swingDurationSec,
+                       const Point3D& liftoffStanceVelocity = Point3D{},
+                       const Point3D& touchdownStanceVelocity = Point3D{}) noexcept;
 
     [[nodiscard]] uint8_t getLegId() const noexcept { return legId_; }
     [[nodiscard]] LegState getState() const noexcept { return state_; }
