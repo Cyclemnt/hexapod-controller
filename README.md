@@ -1,16 +1,16 @@
 # hexapod_ws
 
-Contrôleur ROS 2 / C++20 pour un hexapode 18 DDL (6 pattes, 3 axes par patte) équipé de 18 servos Feetech ST3215 et d'une IMU Bosch BNO055. Cible : ROS 2 Jazzy, Gazebo Harmonic, Raspberry Pi 5.
+ROS 2 / C++20 controller for an 18-DOF hexapod (6 legs, 3 axes per leg) using 18 Feetech ST3215 servos and a Bosch BNO055 IMU. Targets ROS 2 Jazzy, Gazebo Harmonic, and Raspberry Pi 5.
 
 ## Packages
 
-- `hexapod_core` : bibliothèque C++20 sans dépendance ROS (cinématique analytique, ordonnanceur de marche `tripod`/`quadruped`/`wave`, trajectoires de swing quintiques C², détection proprioceptive de contact/obstacle, estimation de plan terrain, `LocomotionEngine`). Limites logicielles : coxa `±1.00 rad`, fémur/tibia `±1.40 rad` (strictement à l'intérieur des limites matérielles).
-- `hexapod_description` : modèle URDF/Xacro (`use_sim:=true/false`), maillages STL, config `ros2_control`, plugins Gazebo et monde de test `hexapod_terrain.sdf`.
-- `hexapod_controller` : nœud `locomotion_engine_node` (`/cmd_vel`, `/joint_states`, `/imu/data`, `/hexapod/body_pose_cmd`, `/odom`, services `/hexapod/stand` et `/hexapod/sit`). La détection de contact et l'adaptation au terrain sont pilotées par les booléens `enable_contact_detection` et `enable_terrain_adaptation` dans `config/locomotion_controller.yaml` (tous deux à `false` par défaut).
-- `hexapod_hardware` : drivers Linux (`PosixSerialPort` + `Sts3215Bus` à 1 Mbps, `PosixI2cBus` + `Bno055Driver` + `bno055_imu_node`) et plugin `ros2_control` `HexapodSystemHardware`.
-- `hexapod_bringup` : launch files simulation et robot réel, calibration matériel (`config/hardware_params.yaml`) et téléopération clavier (`teleop_keyboard`).
+- `hexapod_core`: C++20 library with no ROS dependency (analytical leg kinematics, `tripod`/`quadruped`/`wave` gait scheduler, C² quintic swing trajectories, proprioceptive contact/obstacle detection, terrain plane estimator, `LocomotionEngine`). Software limits: coxa `±1.00 rad`, femur/tibia `±1.40 rad` (strictly inside hardware limits).
+- `hexapod_description`: URDF/Xacro model (`use_sim:=true/false`), STL meshes, `ros2_control` config, Gazebo plugins, and the `hexapod_terrain.sdf` test world.
+- `hexapod_controller`: `locomotion_engine_node` (`/cmd_vel`, `/joint_states`, `/imu/data`, `/hexapod/body_pose_cmd`, `/odom`, services `/hexapod/stand` and `/hexapod/sit`). Contact detection and terrain adaptation are gated by `enable_contact_detection` and `enable_terrain_adaptation` in `config/locomotion_controller.yaml` (both `false` by default).
+- `hexapod_hardware`: Linux drivers (`PosixSerialPort` + `Sts3215Bus` at 1 Mbps, `PosixI2cBus` + `Bno055Driver` + `bno055_imu_node`) and the `HexapodSystemHardware` `ros2_control` plugin.
+- `hexapod_bringup`: simulation and hardware launch files, hardware calibration (`config/hardware_params.yaml`), and keyboard teleop (`teleop_keyboard`).
 
-## Compilation
+## Build
 
 ```bash
 source /opt/ros/jazzy/setup.bash
@@ -23,34 +23,34 @@ source install/setup.bash
 ```bash
 source install/setup.bash
 ros2 launch hexapod_bringup hexapod_sim.launch.py
-# Mode headless : headless:=true
+# Headless mode: headless:=true
 ```
 
-Dans un second terminal :
+In a second terminal:
 
 ```bash
 source install/setup.bash
 ros2 run hexapod_bringup teleop_keyboard
 ```
 
-Commandes : `z`/`s` (avant/arrière), `a`/`e` (latéral), `q`/`d` (rotation), `+`/`-` (vitesse), `Espace` (stop), `1` (`/hexapod/stand`), `2` (`/hexapod/sit`).
+Keys: `z`/`s` (forward/back), `a`/`e` (strafe), `q`/`d` (turn), `+`/`-` (speed), `Space` (stop), `1` (`/hexapod/stand`), `2` (`/hexapod/sit`).
 
-## Robot réel (Raspberry Pi 5)
+## Real Hardware (Raspberry Pi 5)
 
 ```bash
 source install/setup.bash
 ros2 launch hexapod_bringup hardware.launch.py
 ```
 
-### Sécurité et diagnostics
+### Safety and diagnostics
 
-Paramètres dans `src/hexapod_bringup/config/hardware_params.yaml` :
+Configured in `src/hexapod_bringup/config/hardware_params.yaml`:
 
-- Coupure du couple (`shutdown_on_fault: true`) après `fault_debounce_count` (`3`) défauts consécutifs : sous-tension (`min_voltage_v: 10.80`), surchauffe (`max_temperature_c: 55`) ou erreur matérielle servo.
-- Watchdog commande côté hardware : maintient la position mesurée si plus aucune commande n'arrive sur `/forward_position_controller/commands` pendant `command_watchdog_timeout_sec` (`1.0 s`) après la première réception.
-- Diagnostic publié à 2 Hz sur `/hexapod/hardware_status` (`diagnostic_msgs/msg/DiagnosticArray`).
-- Services de sécurité :
-  - `/hexapod/estop` : coupe immédiatement le couple sur les 18 servos.
-  - `/hexapod/reset_safety` : efface les défauts, recale la commande sur la position mesurée et réactive le couple.
+- Torque cutoff (`shutdown_on_fault: true`) after `fault_debounce_count` (`3`) consecutive faults: under-voltage (`min_voltage_v: 10.80`), over-temperature (`max_temperature_c: 55`), or servo hardware error flags.
+- Hardware command watchdog: holds the measured position if no command arrives on `/forward_position_controller/commands` for `command_watchdog_timeout_sec` (`1.0 s`) after the first received message.
+- Diagnostics published at 2 Hz on `/hexapod/hardware_status` (`diagnostic_msgs/msg/DiagnosticArray`).
+- Safety services:
+  - `/hexapod/estop`: immediately disables torque on all 18 servos.
+  - `/hexapod/reset_safety`: clears latched faults, resets commands to measured positions, and re-enables torque.
 
-L'orientation physique de la BNO055 est configurée uniquement via le paramètre `mount_rpy_deg` dans `src/hexapod_bringup/launch/hardware.launch.py` (actuellement `[0.0, 180.0, 0.0]`).
+Physical BNO055 mounting orientation is set exclusively through `mount_rpy_deg` in `src/hexapod_bringup/launch/hardware.launch.py` (currently `[0.0, 180.0, 0.0]`).
