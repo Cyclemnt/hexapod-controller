@@ -63,7 +63,7 @@
       <geometry>
         <mesh filename="package://hexapod_description/meshes/base_link.stl" scale="0.001 0.001 0.001"/>
       </geometry>
-      <material name="silver"/>
+      <material name="black"/>
     </visual>
 
     <!-- Simplified chassis cylinder collision -->
@@ -158,7 +158,7 @@
         <geometry>
           <mesh filename="package://hexapod_description/meshes/femur.stl" scale="0.001 0.001 0.001"/>
         </geometry>
-        <material name="silver"/>
+        <material name="black"/>
       </visual>
       <visual name="servo_2_visual">
         <origin xyz="0 0 0" rpy="0 ${pi} 0"/>
@@ -215,7 +215,7 @@
         <geometry>
           <mesh filename="package://hexapod_description/meshes/tibia.stl" scale="0.001 0.001 0.001"/>
         </geometry>
-        <material name="silver"/>
+        <material name="black"/>
       </visual>
       <!-- Knee clevis -->
       <collision name="leg_${index}_tibia_clevis_collision">
