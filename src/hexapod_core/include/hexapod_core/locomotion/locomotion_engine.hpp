@@ -30,6 +30,7 @@ struct LocomotionEngineConfig {
     double bodyPoseFilterTauSec{0.12};        // Low-pass filter time constant for smooth body_pose_cmd tracking
     double minFootSeparation{0.080};          // Minimum horizontal clearance between adjacent feet (meters)
     bool enableTerrainAdaptation{false};      // Master enable for terrain tilt compensation & CoM slope shift
+    double terrainAttitudeDecayTauSec{2.0};   // Decay time constant toward level pose on low-confidence/invalid terrain (<= 0 disables)
     GaitConfig gaitConfig{};
     LegLocomotionConfig legConfig{};
     TerrainEstimatorConfig terrainConfig{};
@@ -55,6 +56,7 @@ public:
     void setVelocityCommand(const Point3D& linearVel, const Point3D& angularVel) noexcept;
     void setBodyPoseCommand(const BodyPoseCommand& pose) noexcept;
     void setImuOrientation(double rollRad, double pitchRad, double yawRad) noexcept;
+    void setJointFeedbackValid(bool valid) noexcept;
 
     // Queries
     [[nodiscard]] LocomotionState getState() const noexcept { return state_; }
@@ -82,6 +84,7 @@ private:
     void computeNominalFeet() noexcept;
     void resetFeetToNominal() noexcept;
     [[nodiscard]] bool isVelocityCommandZero() const noexcept;
+    void resetTerrainFilter() noexcept;
     [[nodiscard]] BodyPoseCommand updateTerrainAndPose(double dt) noexcept;
     void applyLegTargets(std::array<Point3D, kNumLegs>& targetsBody) noexcept;
     void enforceFootSeparation(std::array<Point3D, kNumLegs>& targetsBody) const noexcept;
@@ -118,6 +121,10 @@ private:
     std::array<uint8_t, kNumLegs> stopCenteringSteps_{};
     double filteredTerrainRoll_{0.0};
     double filteredTerrainPitch_{0.0};
+    double filteredComShiftX_{0.0};
+    double filteredComShiftY_{0.0};
+    bool hasJointFeedback_{true};
+    bool lastTargetsSaturated_{false};
 };
 
 }  // namespace hexapod::core

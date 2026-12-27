@@ -99,6 +99,7 @@ private:
     double obstacleEffortThreshold_{1.20};
 
     bool enableTerrainAdaptation_{false};
+    double terrainAttitudeDecayTauSec_{2.0};
     double imuWeight_{0.30};
     double maxTiltAngleRad_{0.35};
     double maxComShiftM_{0.035};

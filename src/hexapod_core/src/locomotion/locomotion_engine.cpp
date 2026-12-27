@@ -74,6 +74,15 @@ bool LocomotionEngine::isVelocityCommandZero() const noexcept {
            std::abs(cmdAngularVel_.z) <= config_.idleVelocityThreshold;
 }
 
+void LocomotionEngine::resetTerrainFilter() noexcept {
+    latestTerrainEstimate_ = TerrainEstimate{};
+    filteredTerrainRoll_ = 0.0;
+    filteredTerrainPitch_ = 0.0;
+    filteredComShiftX_ = 0.0;
+    filteredComShiftY_ = 0.0;
+    lastTargetsSaturated_ = false;
+}
+
 BodyPoseCommand LocomotionEngine::updateTerrainAndPose(double dt) noexcept {
     // Smooth user body pose command to avoid step jerks on all 18 servos
     const double clampedDt = std::max(0.0, dt);
@@ -90,39 +99,107 @@ BodyPoseCommand LocomotionEngine::updateTerrainAndPose(double dt) noexcept {
     }
 
     if (!config_.enableTerrainAdaptation) {
-        latestTerrainEstimate_ = TerrainEstimate{};
-        filteredTerrainRoll_ = 0.0;
-        filteredTerrainPitch_ = 0.0;
+        resetTerrainFilter();
         previousEffPose_ = smoothedUserBodyPose_;
         return smoothedUserBodyPose_;
     }
 
-    // Open-loop world slope estimate: subtract commanded chassis attitude from body-frame IMU
-    const double worldImuRoll = imuRoll_ - (filteredTerrainRoll_ + smoothedUserBodyPose_.roll);
-    const double worldImuPitch = imuPitch_ - (filteredTerrainPitch_ + smoothedUserBodyPose_.pitch);
+    const double decayTau = config_.terrainAttitudeDecayTauSec;
+    const double decayAlpha = (decayTau > 1e-4)
+                                  ? (1.0 - std::exp(-clampedDt / decayTau))
+                                  : 0.0;
+
+    auto applyAntiWindup = [this](double& filtered, double prev) noexcept {
+        if (lastTargetsSaturated_) {
+            if (prev * filtered < 0.0) {
+                filtered = 0.0;
+            } else if (std::abs(filtered) > std::abs(prev)) {
+                filtered = prev;
+            }
+        }
+    };
+
+    if (!hasJointFeedback_) {
+        latestTerrainEstimate_ = TerrainEstimate{};
+        auto decayOnly = [&](double& filtered) noexcept {
+            const double prev = filtered;
+            filtered *= (1.0 - decayAlpha);
+            applyAntiWindup(filtered, prev);
+        };
+        decayOnly(filteredTerrainRoll_);
+        decayOnly(filteredTerrainPitch_);
+        decayOnly(filteredComShiftX_);
+        decayOnly(filteredComShiftY_);
+
+        BodyPoseCommand effPose = smoothedUserBodyPose_;
+        effPose.roll += filteredTerrainRoll_;
+        effPose.pitch += filteredTerrainPitch_;
+        effPose.x += filteredComShiftX_;
+        effPose.y += filteredComShiftY_;
+        previousEffPose_ = effPose;
+        return effPose;
+    }
+
+    // Estimate actual chassis attitude relative to the support plane from measured stance feet
+    std::array<Point3D, kNumLegs> measuredStanceFeet{};
+    size_t stanceCount = 0;
+    for (size_t i = 0; i < kNumLegs; ++i) {
+        if (legControllers_[i].isStance()) {
+            measuredStanceFeet[stanceCount++] = legs_[i].getCurrentFootInBodyFrame();
+        }
+    }
+    const TerrainEstimate measuredPlane = terrainEstimator_.estimate(
+        std::span<const Point3D>(measuredStanceFeet.data(), stanceCount));
+
+    // Closed-loop world slope estimate matching BodyPoseCommand::applyBodyIk (R_x(-roll) * R_y(-pitch))
+    double worldImuRoll = imuRoll_;
+    double worldImuPitch = imuPitch_;
+    if (measuredPlane.valid) {
+        const double measuredRoll = -std::atan(measuredPlane.b);
+        const double measuredPitch = std::atan(measuredPlane.a * std::cos(measuredRoll));
+        worldImuRoll -= measuredRoll;
+        worldImuPitch -= measuredPitch;
+    }
 
     latestTerrainEstimate_ = terrainEstimator_.estimate(
         std::span<const Point3D>(lastGroundFeetNominal_.data(), kNumLegs),
         worldImuRoll, worldImuPitch, imuYaw_);
 
-    // Smooth attitude compensation with 150 ms first-order low-pass filter
+    // Smooth attitude and CoM shift with planarity-confidence weighting, decay, and anti-windup
     constexpr double kAttitudeTauSec = 0.15;
     const double alpha = 1.0 - std::exp(-clampedDt / kAttitudeTauSec);
-    if (latestTerrainEstimate_.valid) {
-        filteredTerrainRoll_ += alpha * (latestTerrainEstimate_.attitudeCompensation.roll - filteredTerrainRoll_);
-        filteredTerrainPitch_ += alpha * (latestTerrainEstimate_.attitudeCompensation.pitch - filteredTerrainPitch_);
-    }
+    const bool valid = measuredPlane.valid && latestTerrainEstimate_.valid;
+    const double confidence = valid
+                                  ? std::clamp(std::min(measuredPlane.planarityConfidence,
+                                                        latestTerrainEstimate_.planarityConfidence),
+                                               0.0, 1.0)
+                                  : 0.0;
+
+    auto updateAxis = [&](double& filtered, double target) noexcept {
+        const double prev = filtered;
+        if (valid) {
+            filtered += (alpha * confidence) * (target - filtered);
+            filtered *= (1.0 - decayAlpha * (1.0 - confidence));
+        } else {
+            filtered *= (1.0 - decayAlpha);
+        }
+        applyAntiWindup(filtered, prev);
+    };
+
+    updateAxis(filteredTerrainRoll_, latestTerrainEstimate_.attitudeCompensation.roll);
+    updateAxis(filteredTerrainPitch_, latestTerrainEstimate_.attitudeCompensation.pitch);
+    updateAxis(filteredComShiftX_, latestTerrainEstimate_.comShift.x);
+    updateAxis(filteredComShiftY_, latestTerrainEstimate_.comShift.y);
 
     BodyPoseCommand effPose = smoothedUserBodyPose_;
-    if (latestTerrainEstimate_.valid) {
-        effPose.roll += filteredTerrainRoll_;
-        effPose.pitch += filteredTerrainPitch_;
-        effPose.x += latestTerrainEstimate_.comShift.x;
-        effPose.y += latestTerrainEstimate_.comShift.y;
-    }
+    effPose.roll += filteredTerrainRoll_;
+    effPose.pitch += filteredTerrainPitch_;
+    effPose.x += filteredComShiftX_;
+    effPose.y += filteredComShiftY_;
 
     previousEffPose_ = effPose;
     return effPose;
+
 }
 
 void LocomotionEngine::enforceFootSeparation(std::array<Point3D, kNumLegs>& targetsBody) const noexcept {
@@ -154,11 +231,27 @@ void LocomotionEngine::enforceFootSeparation(std::array<Point3D, kNumLegs>& targ
 void LocomotionEngine::applyLegTargets(std::array<Point3D, kNumLegs>& targetsBody) noexcept {
     enforceFootSeparation(targetsBody);
 
+    auto isJointAtLimit = [](const Joint& joint) noexcept {
+        constexpr double kLimitEpsRad = 1e-4;
+        const auto& limits = joint.getLimits();
+        const double angle = joint.getTargetAngle();
+        return angle <= (limits.minAngleRad + kLimitEpsRad) ||
+               angle >= (limits.maxAngleRad - kLimitEpsRad);
+    };
+
+    bool anySaturated = false;
     for (size_t i = 0; i < kNumLegs; ++i) {
         Leg& leg = legs_[i];
         if (leg.setTargetInBodyFrame(targetsBody[i])) {
+            if (isJointAtLimit(leg.getCoxaJoint()) ||
+                isJointAtLimit(leg.getFemurJoint()) ||
+                isJointAtLimit(leg.getTibiaJoint())) {
+                anySaturated = true;
+            }
             continue;
         }
+
+        anySaturated = true;
 
         // Clamp into reachable workspace so a leg never freezes mid-step on extreme poses
         Point3D legPt = leg.getMounting().getTransform().inverseTransformPoint(targetsBody[i]);
@@ -179,6 +272,7 @@ void LocomotionEngine::applyLegTargets(std::array<Point3D, kNumLegs>& targetsBod
             leg.setTargetInLegFrame(legPt);
         }
     }
+    lastTargetsSaturated_ = anySaturated;
 }
 
 Point3D LocomotionEngine::getNominalFootInBody(size_t legIndex) const noexcept {
@@ -206,6 +300,7 @@ void LocomotionEngine::setConfig(const LocomotionEngineConfig& config) noexcept 
     computeNominalFeet();
     if (state_ != LocomotionState::kLocomotion) {
         resetFeetToNominal();
+        resetTerrainFilter();
     }
 }
 
@@ -230,6 +325,7 @@ void LocomotionEngine::requestSitting() noexcept {
     isTransitioning_ = true;
     transitionToStanding_ = false;
     previousEffPose_ = BodyPoseCommand{};
+    resetTerrainFilter();
 }
 
 void LocomotionEngine::setVelocityCommand(const Point3D& linearVel, const Point3D& angularVel) noexcept {
@@ -245,6 +341,10 @@ void LocomotionEngine::setImuOrientation(double rollRad, double pitchRad, double
     imuRoll_ = rollRad;
     imuPitch_ = pitchRad;
     imuYaw_ = yawRad;
+}
+
+void LocomotionEngine::setJointFeedbackValid(bool valid) noexcept {
+    hasJointFeedback_ = valid;
 }
 
 void LocomotionEngine::update(double dt) noexcept {

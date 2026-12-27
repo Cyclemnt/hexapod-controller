@@ -27,6 +27,8 @@ void quaternionToEuler(double qx, double qy, double qz, double qw, double& roll,
     yaw = std::atan2(siny_cosp, cosy_cosp);
 }
 
+constexpr uint32_t kAllJointsMask = (1u << 18) - 1u;
+
 }  // namespace
 
 LocomotionEngineNode::LocomotionEngineNode(const rclcpp::NodeOptions& options)
@@ -92,6 +94,7 @@ void LocomotionEngineNode::initParameters() {
 
     // Terrain estimation & IMU fusion
     enableTerrainAdaptation_ = declare_parameter<bool>("enable_terrain_adaptation", false);
+    terrainAttitudeDecayTauSec_ = declare_parameter<double>("terrain_attitude_decay_tau_sec", 2.0);
     imuWeight_ = declare_parameter<double>("imu_weight", 0.30);
     maxTiltAngleRad_ = declare_parameter<double>("max_tilt_angle_rad", 0.35);
     maxComShiftM_ = declare_parameter<double>("max_com_shift_m", 0.035);
@@ -119,6 +122,7 @@ void LocomotionEngineNode::initEngine() {
     config.bodyPoseFilterTauSec = bodyPoseFilterTauSec_;
     config.minFootSeparation = minFootSeparation_;
     config.enableTerrainAdaptation = enableTerrainAdaptation_;
+    config.terrainAttitudeDecayTauSec = std::max(0.0, terrainAttitudeDecayTauSec_);
 
     if (gaitType_ == "quadruped") {
         config.gaitConfig = core::GaitConfig::createQuadruped(cyclePeriodSec_);
@@ -243,6 +247,8 @@ void LocomotionEngineNode::timerCallback() {
         }
     }
 
+    engine_->setJointFeedbackValid(seenJointMask_ == kAllJointsMask);
+
     // Advance engine update by dt (clamped to realistic bounds to protect kinematics from lag)
     const double clampedDt = std::clamp(rawDt, 0.001, 0.100);
     engine_->update(clampedDt);
@@ -262,7 +268,6 @@ void LocomotionEngineNode::timerCallback() {
 }
 
 void LocomotionEngineNode::updateAndPublishOdometry(const rclcpp::Time& stamp, double dt) {
-    constexpr uint32_t kAllJointsMask = (1u << 18) - 1u;
     if (seenJointMask_ != kAllJointsMask) {
         return;
     }
