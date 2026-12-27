@@ -425,11 +425,41 @@ void LocomotionEngineNode::imuCallback(const sensor_msgs::msg::Imu::SharedPtr ms
 }
 
 void LocomotionEngineNode::bodyPoseCallback(const geometry_msgs::msg::Pose::SharedPtr msg) {
+    if (!std::isfinite(msg->position.x) || !std::isfinite(msg->position.y) ||
+        !std::isfinite(msg->position.z) || !std::isfinite(msg->orientation.x) ||
+        !std::isfinite(msg->orientation.y) || !std::isfinite(msg->orientation.z) ||
+        !std::isfinite(msg->orientation.w)) {
+        RCLCPP_WARN_THROTTLE(
+            get_logger(), *get_clock(), 2000,
+            "Rejected /hexapod/body_pose_cmd message containing NaN or Inf values.");
+        return;
+    }
+
+    const double qNormSq = msg->orientation.x * msg->orientation.x +
+                           msg->orientation.y * msg->orientation.y +
+                           msg->orientation.z * msg->orientation.z +
+                           msg->orientation.w * msg->orientation.w;
+    const double qNorm = std::sqrt(qNormSq);
+    if (!std::isfinite(qNorm) || qNorm < 1e-6) {
+        RCLCPP_WARN_THROTTLE(
+            get_logger(), *get_clock(), 2000,
+            "Rejected /hexapod/body_pose_cmd message with zero or invalid quaternion norm.");
+        return;
+    }
+
     double roll = 0.0;
     double pitch = 0.0;
     double yaw = 0.0;
-    quaternionToEuler(msg->orientation.x, msg->orientation.y, msg->orientation.z, msg->orientation.w,
+    quaternionToEuler(msg->orientation.x / qNorm, msg->orientation.y / qNorm,
+                      msg->orientation.z / qNorm, msg->orientation.w / qNorm,
                       roll, pitch, yaw);
+
+    if (!std::isfinite(roll) || !std::isfinite(pitch) || !std::isfinite(yaw)) {
+        RCLCPP_WARN_THROTTLE(
+            get_logger(), *get_clock(), 2000,
+            "Rejected /hexapod/body_pose_cmd message: computed Euler angles are not finite.");
+        return;
+    }
 
     core::BodyPoseCommand poseCmd{};
     poseCmd.x = std::clamp(msg->position.x, -0.050, 0.050);
@@ -445,6 +475,12 @@ void LocomotionEngineNode::bodyPoseCallback(const geometry_msgs::msg::Pose::Shar
 void LocomotionEngineNode::handleStandService(
     const std::shared_ptr<std_srvs::srv::Trigger::Request> /*request*/,
     std::shared_ptr<std_srvs::srv::Trigger::Response> response) {
+    if (engine_->isLocomoting()) {
+        response->success = false;
+        response->message = "Robot is already locomoting. Stop the robot first.";
+        RCLCPP_WARN(get_logger(), "Service /hexapod/stand rejected: robot is locomoting.");
+        return;
+    }
     engine_->requestStanding();
     response->success = true;
     response->message = "Standing transition requested.";

@@ -132,7 +132,8 @@ bool PosixSerialPort::writeBytes(std::span<const uint8_t> data) {
         if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
             struct pollfd pfd{fd_, POLLOUT, 0};
             const int pr = ::poll(&pfd, 1, 10);
-            if (pr > 0) {
+            if (pr > 0 && (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) == 0 &&
+                (pfd.revents & POLLOUT) != 0) {
                 continue;
             }
         }
@@ -167,11 +168,19 @@ size_t PosixSerialPort::readBytes(std::span<uint8_t> buffer, uint32_t timeoutMs)
         if (ready == 0) {
             break;
         }
+        if ((pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) != 0) {
+            break;
+        }
+        if ((pfd.revents & POLLIN) == 0) {
+            break;
+        }
 
         const ssize_t n = ::read(fd_, buffer.data() + totalRead, buffer.size() - totalRead);
         if (n > 0) {
             totalRead += static_cast<size_t>(n);
-        } else if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+        } else if (n == 0) {
+            break;
+        } else if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
             break;
         }
     }

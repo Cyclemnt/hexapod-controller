@@ -1,9 +1,12 @@
 #include "hexapod_hardware/hexapod_system_hardware.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <exception>
+#include <limits>
 #include <string>
 
 #include "hardware_interface/types/hardware_interface_type_values.hpp"
@@ -11,8 +14,121 @@
 
 namespace hexapod::hardware {
 
+namespace {
+
+std::string trimAscii(const std::string& input) {
+    size_t start = 0;
+    while (start < input.size() && std::isspace(static_cast<unsigned char>(input[start]))) {
+        ++start;
+    }
+    size_t end = input.size();
+    while (end > start && std::isspace(static_cast<unsigned char>(input[end - 1]))) {
+        --end;
+    }
+    return input.substr(start, end - start);
+}
+
+bool parseUnsignedParam(const std::string& raw, uint64_t minVal, uint64_t maxVal, uint64_t& out) {
+    const std::string trimmed = trimAscii(raw);
+    if (trimmed.empty()) {
+        return false;
+    }
+    size_t digitStart = 0;
+    if (trimmed[0] == '+') {
+        digitStart = 1;
+        if (digitStart == trimmed.size()) {
+            return false;
+        }
+    }
+    for (size_t i = digitStart; i < trimmed.size(); ++i) {
+        if (!std::isdigit(static_cast<unsigned char>(trimmed[i]))) {
+            return false;
+        }
+    }
+    try {
+        size_t pos = 0;
+        const unsigned long long val = std::stoull(trimmed, &pos, 10);
+        if (pos != trimmed.size() || val < minVal || val > maxVal) {
+            return false;
+        }
+        out = static_cast<uint64_t>(val);
+        return true;
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
+bool parseSignedParam(const std::string& raw, int64_t minVal, int64_t maxVal, int64_t& out) {
+    const std::string trimmed = trimAscii(raw);
+    if (trimmed.empty()) {
+        return false;
+    }
+    size_t digitStart = 0;
+    if (trimmed[0] == '+' || trimmed[0] == '-') {
+        digitStart = 1;
+        if (digitStart == trimmed.size()) {
+            return false;
+        }
+    }
+    for (size_t i = digitStart; i < trimmed.size(); ++i) {
+        if (!std::isdigit(static_cast<unsigned char>(trimmed[i]))) {
+            return false;
+        }
+    }
+    try {
+        size_t pos = 0;
+        const long long val = std::stoll(trimmed, &pos, 10);
+        if (pos != trimmed.size() || val < minVal || val > maxVal) {
+            return false;
+        }
+        out = static_cast<int64_t>(val);
+        return true;
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
+bool parseDoubleParam(const std::string& raw, double& out) {
+    const std::string trimmed = trimAscii(raw);
+    if (trimmed.empty()) {
+        return false;
+    }
+    try {
+        size_t pos = 0;
+        const double val = std::stod(trimmed, &pos);
+        if (pos != trimmed.size() || !std::isfinite(val)) {
+            return false;
+        }
+        out = val;
+        return true;
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
+bool parseBoolParam(const std::string& raw, bool& out) {
+    const std::string trimmed = trimAscii(raw);
+    if (trimmed == "true" || trimmed == "True" || trimmed == "1") {
+        out = true;
+        return true;
+    }
+    if (trimmed == "false" || trimmed == "False" || trimmed == "0") {
+        out = false;
+        return true;
+    }
+    return false;
+}
+
+}  // namespace
+
 HexapodSystemHardware::~HexapodSystemHardware() {
-    stopDiagThread();
+    try {
+        releaseResources();
+    } catch (...) {
+        stopDiagThread();
+        bus_.reset();
+        serialPort_.close();
+    }
 }
 
 void HexapodSystemHardware::stopDiagThread() noexcept {
@@ -20,6 +136,43 @@ void HexapodSystemHardware::stopDiagThread() noexcept {
         diagThread_.request_stop();
         diagThread_.join();
     }
+}
+
+bool HexapodSystemHardware::disableAllTorque() {
+    if (!bus_) {
+        return true;
+    }
+    bool allDisabled = true;
+    for (size_t i = 0; i < kNumJoints; ++i) {
+        if (!bus_->setTorqueEnable(jointConfigs_[i].servoId, false)) {
+            RCLCPP_WARN_THROTTLE(
+                logger_, *steadyClock_, 2000,
+                "Failed to disable torque for servo ID %u.",
+                jointConfigs_[i].servoId);
+            allDisabled = false;
+        }
+    }
+    return allDisabled;
+}
+
+void HexapodSystemHardware::releaseResources() {
+    stopDiagThread();
+    if (bus_) {
+        if (!disableAllTorque()) {
+            RCLCPP_WARN(
+                logger_,
+                "Failed to confirm torque disable on one or more servos while releasing hardware resources.");
+        }
+        bus_.reset();
+    }
+    if (serialPort_.isOpen()) {
+        serialPort_.close();
+    }
+    commandWatchdogSub_.reset();
+    resetSafetyService_.reset();
+    estopService_.reset();
+    diagPublisher_.reset();
+    diagNode_.reset();
 }
 
 void HexapodSystemHardware::getJointLimits(const std::string& jointName, double& lower, double& upper) noexcept {
@@ -46,39 +199,94 @@ hardware_interface::CallbackReturn HexapodSystemHardware::on_init(
 
     if (const auto it = info_.hardware_parameters.find("serial_port");
         it != info_.hardware_parameters.end()) {
+        if (trimAscii(it->second).empty()) {
+            RCLCPP_ERROR(logger_, "Invalid parameter 'serial_port': value must not be empty.");
+            return hardware_interface::CallbackReturn::ERROR;
+        }
         serialPortName_ = it->second;
     }
     if (const auto it = info_.hardware_parameters.find("baud_rate");
         it != info_.hardware_parameters.end()) {
-        baudRate_ = static_cast<uint32_t>(std::stoul(it->second));
+        uint64_t val = 0;
+        if (!parseUnsignedParam(it->second, 1, std::numeric_limits<uint32_t>::max(), val)) {
+            RCLCPP_ERROR(logger_, "Invalid parameter 'baud_rate'='%s': expected integer in [1, %u].",
+                         it->second.c_str(), std::numeric_limits<uint32_t>::max());
+            return hardware_interface::CallbackReturn::ERROR;
+        }
+        baudRate_ = static_cast<uint32_t>(val);
     }
     if (const auto it = info_.hardware_parameters.find("max_torque_nm");
         it != info_.hardware_parameters.end()) {
-        maxTorqueNm_ = std::stod(it->second);
+        double val = 0.0;
+        if (!parseDoubleParam(it->second, val) || val <= 0.0) {
+            RCLCPP_ERROR(logger_, "Invalid parameter 'max_torque_nm'='%s': expected finite value > 0.",
+                         it->second.c_str());
+            return hardware_interface::CallbackReturn::ERROR;
+        }
+        maxTorqueNm_ = val;
     }
     if (const auto it = info_.hardware_parameters.find("read_timeout_ms");
         it != info_.hardware_parameters.end()) {
-        readTimeoutMs_ = static_cast<uint32_t>(std::stoul(it->second));
+        uint64_t val = 0;
+        if (!parseUnsignedParam(it->second, 1, std::numeric_limits<uint32_t>::max(), val)) {
+            RCLCPP_ERROR(logger_, "Invalid parameter 'read_timeout_ms'='%s': expected integer in [1, %u].",
+                         it->second.c_str(), std::numeric_limits<uint32_t>::max());
+            return hardware_interface::CallbackReturn::ERROR;
+        }
+        readTimeoutMs_ = static_cast<uint32_t>(val);
     }
     if (const auto it = info_.hardware_parameters.find("half_duplex_echo");
         it != info_.hardware_parameters.end()) {
-        halfDuplexEchoMode_ = it->second;
+        const std::string mode = trimAscii(it->second);
+        if (mode != "auto" && mode != "true" && mode != "True" && mode != "1" &&
+            mode != "false" && mode != "False" && mode != "0") {
+            RCLCPP_ERROR(
+                logger_,
+                "Invalid parameter 'half_duplex_echo'='%s': expected 'auto', 'true'/'True'/'1', or 'false'/'False'/'0'.",
+                it->second.c_str());
+            return hardware_interface::CallbackReturn::ERROR;
+        }
+        halfDuplexEchoMode_ = mode;
     }
     if (const auto it = info_.hardware_parameters.find("min_voltage_v");
         it != info_.hardware_parameters.end()) {
-        minVoltageV_ = std::stod(it->second);
+        double val = 0.0;
+        if (!parseDoubleParam(it->second, val) || val < 0.0) {
+            RCLCPP_ERROR(logger_, "Invalid parameter 'min_voltage_v'='%s': expected finite value >= 0.",
+                         it->second.c_str());
+            return hardware_interface::CallbackReturn::ERROR;
+        }
+        minVoltageV_ = val;
     }
     if (const auto it = info_.hardware_parameters.find("max_temperature_c");
         it != info_.hardware_parameters.end()) {
-        maxTemperatureC_ = static_cast<uint8_t>(std::stoul(it->second));
+        uint64_t val = 0;
+        if (!parseUnsignedParam(it->second, 1, 255, val)) {
+            RCLCPP_ERROR(logger_, "Invalid parameter 'max_temperature_c'='%s': expected integer in [1, 255].",
+                         it->second.c_str());
+            return hardware_interface::CallbackReturn::ERROR;
+        }
+        maxTemperatureC_ = static_cast<uint8_t>(val);
     }
     if (const auto it = info_.hardware_parameters.find("fault_debounce_count");
         it != info_.hardware_parameters.end()) {
-        faultDebounceCount_ = std::max<uint32_t>(1U, static_cast<uint32_t>(std::stoul(it->second)));
+        uint64_t val = 0;
+        if (!parseUnsignedParam(it->second, 1, std::numeric_limits<uint32_t>::max(), val)) {
+            RCLCPP_ERROR(logger_, "Invalid parameter 'fault_debounce_count'='%s': expected integer in [1, %u].",
+                         it->second.c_str(), std::numeric_limits<uint32_t>::max());
+            return hardware_interface::CallbackReturn::ERROR;
+        }
+        faultDebounceCount_ = static_cast<uint32_t>(val);
     }
     if (const auto it = info_.hardware_parameters.find("shutdown_on_fault");
         it != info_.hardware_parameters.end()) {
-        shutdownOnFault_ = (it->second == "true" || it->second == "True" || it->second == "1");
+        bool val = false;
+        if (!parseBoolParam(it->second, val)) {
+            RCLCPP_ERROR(logger_, "Invalid parameter 'shutdown_on_fault'='%s': expected boolean ('true'/'false'/'1'/'0').",
+                         it->second.c_str());
+            return hardware_interface::CallbackReturn::ERROR;
+        }
+        shutdownOnFault_ = val;
     }
     if (const auto it = info_.hardware_parameters.find("command_watchdog_topic");
         it != info_.hardware_parameters.end()) {
@@ -86,7 +294,13 @@ hardware_interface::CallbackReturn HexapodSystemHardware::on_init(
     }
     if (const auto it = info_.hardware_parameters.find("command_watchdog_timeout_sec");
         it != info_.hardware_parameters.end()) {
-        commandWatchdogTimeoutSec_ = std::max(0.0, std::stod(it->second));
+        double val = 0.0;
+        if (!parseDoubleParam(it->second, val) || val < 0.0) {
+            RCLCPP_ERROR(logger_, "Invalid parameter 'command_watchdog_timeout_sec'='%s': expected finite value >= 0.",
+                         it->second.c_str());
+            return hardware_interface::CallbackReturn::ERROR;
+        }
+        commandWatchdogTimeoutSec_ = val;
     }
 
     for (size_t i = 0; i < kNumJoints; ++i) {
@@ -105,17 +319,33 @@ hardware_interface::CallbackReturn HexapodSystemHardware::on_init(
 
         uint8_t servoId = static_cast<uint8_t>(i);
         if (const auto it = joint.parameters.find("id"); it != joint.parameters.end()) {
-            servoId = static_cast<uint8_t>(std::stoul(it->second));
+            uint64_t val = 0;
+            if (!parseUnsignedParam(it->second, 0, 253, val)) {
+                RCLCPP_ERROR(logger_, "Joint '%s': invalid parameter 'id'='%s' (expected integer in [0, 253]).",
+                             joint.name.c_str(), it->second.c_str());
+                return hardware_interface::CallbackReturn::ERROR;
+            }
+            servoId = static_cast<uint8_t>(val);
         }
 
         double zeroOffset = 0.0;
         if (const auto it = joint.parameters.find("zero_offset"); it != joint.parameters.end()) {
-            zeroOffset = std::stod(it->second);
+            if (!parseDoubleParam(it->second, zeroOffset)) {
+                RCLCPP_ERROR(logger_, "Joint '%s': invalid parameter 'zero_offset'='%s' (expected finite double).",
+                             joint.name.c_str(), it->second.c_str());
+                return hardware_interface::CallbackReturn::ERROR;
+            }
         }
 
         int8_t direction = 1;
         if (const auto it = joint.parameters.find("direction"); it != joint.parameters.end()) {
-            direction = (std::stoi(it->second) >= 0) ? int8_t{1} : int8_t{-1};
+            int64_t val = 0;
+            if (!parseSignedParam(it->second, -1, 1, val) || (val != -1 && val != 1)) {
+                RCLCPP_ERROR(logger_, "Joint '%s': invalid parameter 'direction'='%s' (expected -1 or 1).",
+                             joint.name.c_str(), it->second.c_str());
+                return hardware_interface::CallbackReturn::ERROR;
+            }
+            direction = static_cast<int8_t>(val);
         }
 
         jointConfigs_[i] = ServoJointConfig{
@@ -221,21 +451,14 @@ hardware_interface::CallbackReturn HexapodSystemHardware::on_configure(
 
 hardware_interface::CallbackReturn HexapodSystemHardware::on_cleanup(
     const rclcpp_lifecycle::State& /*previous_state*/) {
-    stopDiagThread();
-    if (bus_) {
-        for (size_t i = 0; i < kNumJoints; ++i) {
-            (void)bus_->setTorqueEnable(jointConfigs_[i].servoId, false);
-        }
-        bus_.reset();
-    }
-    if (serialPort_.isOpen()) {
-        serialPort_.close();
-    }
-    commandWatchdogSub_.reset();
-    resetSafetyService_.reset();
-    estopService_.reset();
-    diagPublisher_.reset();
-    diagNode_.reset();
+    releaseResources();
+    return hardware_interface::CallbackReturn::SUCCESS;
+}
+
+hardware_interface::CallbackReturn HexapodSystemHardware::on_shutdown(
+    const rclcpp_lifecycle::State& /*previous_state*/) {
+    releaseResources();
+    RCLCPP_INFO(logger_, "HexapodSystemHardware shut down (torque disabled and resources released).");
     return hardware_interface::CallbackReturn::SUCCESS;
 }
 
@@ -255,6 +478,10 @@ hardware_interface::CallbackReturn HexapodSystemHardware::on_activate(
     servoFaultCounters_.fill(0);
     servoVoltageCounters_.fill(0);
     telemetryIndex_ = 0;
+    lastFaultServoId_ = 0;
+    lastFaultVoltageV_ = 0.0;
+    lastFaultTempC_ = 0;
+    lastFaultErrMask_ = 0;
     lastDiagPublishTime_ = steadyClock_->now();
 
     // 1. Read real servo positions before enabling torque (zero jump)
@@ -289,10 +516,8 @@ hardware_interface::CallbackReturn HexapodSystemHardware::on_activate(
 
 hardware_interface::CallbackReturn HexapodSystemHardware::on_deactivate(
     const rclcpp_lifecycle::State& /*previous_state*/) {
-    if (bus_) {
-        for (size_t i = 0; i < kNumJoints; ++i) {
-            (void)bus_->setTorqueEnable(jointConfigs_[i].servoId, false);
-        }
+    if (bus_ && !disableAllTorque()) {
+        RCLCPP_WARN(logger_, "Failed to confirm torque disable on one or more servos during deactivation.");
     }
     RCLCPP_INFO(logger_, "HexapodSystemHardware deactivated (torque disabled).");
     return hardware_interface::CallbackReturn::SUCCESS;
@@ -441,38 +666,79 @@ hardware_interface::return_type HexapodSystemHardware::write(
         return hardware_interface::return_type::ERROR;
     }
 
-    if (estopRequested_.exchange(false, std::memory_order_acq_rel)) {
+    const bool estopReq = estopRequested_.exchange(false, std::memory_order_acq_rel);
+    const bool resetReq = resetSafetyRequested_.exchange(false, std::memory_order_acq_rel);
+
+    if (estopReq) {
         estopActive_.store(true, std::memory_order_release);
         safetyTripped_.store(true, std::memory_order_release);
         torqueCutApplied_ = false;
-    }
-
-    if (resetSafetyRequested_.exchange(false, std::memory_order_acq_rel)) {
-        safetyTripped_.store(false, std::memory_order_release);
-        estopActive_.store(false, std::memory_order_release);
-        voltageDebounceCounter_ = 0;
-        servoFaultCounters_.fill(0);
-        servoVoltageCounters_.fill(0);
-        torqueCutApplied_ = false;
-        for (size_t i = 0; i < kNumJoints; ++i) {
-            hwCommands_[i] = hwStatesPos_[i];
-            (void)bus_->setTorqueEnable(servoIdsScratch_[i], true);
+        if (resetReq) {
+            RCLCPP_WARN(
+                logger_,
+                "Simultaneous E-Stop and safety reset requested: E-Stop takes priority (reset ignored).");
         }
-        RCLCPP_INFO(logger_, "Safety reset applied: torque re-enabled at current measured positions.");
+    } else if (resetReq) {
+        if (!bus_->syncReadJointStates(jointConfigs_, feedbackScratch_)) {
+            RCLCPP_ERROR(
+                logger_,
+                "Safety reset aborted: failed to read fresh positions from all 18 servos.");
+            safetyTripped_.store(true, std::memory_order_release);
+        } else {
+            for (size_t i = 0; i < kNumJoints; ++i) {
+                hwStatesPos_[i] = feedbackScratch_[i].positionRad;
+                hwStatesVel_[i] = feedbackScratch_[i].velocityRadPerSec;
+                hwStatesEff_[i] = feedbackScratch_[i].effortNm;
+                hwCommands_[i] = hwStatesPos_[i];
+            }
+
+            bool allTorqueEnabled = true;
+            for (size_t i = 0; i < kNumJoints; ++i) {
+                if (!bus_->setTorqueEnable(servoIdsScratch_[i], true)) {
+                    RCLCPP_ERROR(
+                        logger_,
+                        "Safety reset failed: could not re-enable torque for servo ID %u.",
+                        servoIdsScratch_[i]);
+                    allTorqueEnabled = false;
+                }
+            }
+
+            if (allTorqueEnabled) {
+                safetyTripped_.store(false, std::memory_order_release);
+                estopActive_.store(false, std::memory_order_release);
+                voltageDebounceCounter_ = 0;
+                servoFaultCounters_.fill(0);
+                servoVoltageCounters_.fill(0);
+                torqueCutApplied_ = false;
+                lastFaultServoId_ = 0;
+                lastFaultVoltageV_ = 0.0;
+                lastFaultTempC_ = 0;
+                lastFaultErrMask_ = 0;
+                RCLCPP_INFO(logger_, "Safety reset applied: torque re-enabled at fresh measured positions.");
+            } else {
+                // Keep robot in a safe tripped state if any servo failed to re-enable torque
+                estopActive_.store(true, std::memory_order_release);
+                safetyTripped_.store(true, std::memory_order_release);
+                torqueCutApplied_ = false;
+            }
+        }
     }
 
     if (estopActive_.load(std::memory_order_acquire) ||
         (safetyTripped_.load(std::memory_order_acquire) && shutdownOnFault_)) {
         if (!torqueCutApplied_) {
-            for (size_t i = 0; i < kNumJoints; ++i) {
-                (void)bus_->setTorqueEnable(servoIdsScratch_[i], false);
-            }
-            torqueCutApplied_ = true;
+            torqueCutApplied_ = disableAllTorque();
         }
         RCLCPP_ERROR_THROTTLE(
             logger_, *steadyClock_, 2000,
-            "SAFETY/ESTOP TRIPPED (servo ID %u, voltage=%.1fV, temp=%uC, err=0x%02X): torque disabled!",
-            lastFaultServoId_, lastFaultVoltageV_, lastFaultTempC_, lastFaultErrMask_);
+            "SAFETY/ESTOP TRIPPED (servo ID %u, voltage=%.1fV, temp=%uC, err=0x%02X): %s",
+            lastFaultServoId_, lastFaultVoltageV_, lastFaultTempC_, lastFaultErrMask_,
+            torqueCutApplied_ ? "torque disabled!" : "torque disable pending (retrying)!");
+        return hardware_interface::return_type::OK;
+    }
+
+    // If a reset failed while shutdownOnFault_ is false, avoid issuing motion commands on this cycle
+    if (resetReq && safetyTripped_.load(std::memory_order_acquire)) {
         return hardware_interface::return_type::OK;
     }
 

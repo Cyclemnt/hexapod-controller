@@ -43,6 +43,9 @@ public:
     hardware_interface::CallbackReturn on_cleanup(
         const rclcpp_lifecycle::State& previous_state) override;
 
+    hardware_interface::CallbackReturn on_shutdown(
+        const rclcpp_lifecycle::State& previous_state) override;
+
     hardware_interface::CallbackReturn on_activate(
         const rclcpp_lifecycle::State& previous_state) override;
 
@@ -72,6 +75,8 @@ private:
     static void getJointLimits(const std::string& jointName, double& lower, double& upper) noexcept;
     void publishDiagnosticsIfDue();
     void stopDiagThread() noexcept;
+    [[nodiscard]] bool disableAllTorque();
+    void releaseResources();
 
     PosixSerialPort serialPort_{};
     std::unique_ptr<Sts3215Bus> bus_{};

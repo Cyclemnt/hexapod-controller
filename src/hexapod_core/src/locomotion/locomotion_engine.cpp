@@ -210,7 +210,8 @@ void LocomotionEngine::setConfig(const LocomotionEngineConfig& config) noexcept 
 }
 
 void LocomotionEngine::requestStanding() noexcept {
-    if (state_ == LocomotionState::kStanding) {
+    // Ignore request if currently locomoting; the robot must first return to standing
+    if (state_ == LocomotionState::kStanding || state_ == LocomotionState::kLocomotion) {
         return;
     }
     state_ = LocomotionState::kStanding;
