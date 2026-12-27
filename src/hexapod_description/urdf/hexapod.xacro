@@ -6,7 +6,7 @@
   <xacro:arg name="serial_port" default="/dev/ttyAMA0" />
   <xacro:arg name="baud_rate" default="1000000" />
   <xacro:arg name="max_torque_nm" default="3.0" />
-  <xacro:arg name="read_timeout_ms" default="12" />
+  <xacro:arg name="read_timeout_ms" default="6" />
   <xacro:arg name="half_duplex_echo" default="auto" />
   <xacro:arg name="hardware_params_file" default="" />
 

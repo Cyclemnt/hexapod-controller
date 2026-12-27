@@ -16,13 +16,26 @@ bool Sts3215Bus::drainEcho(size_t txLength) {
     if (!halfDuplexEcho_ || txLength == 0 || txLength > rxBuffer_.size()) {
         return true;
     }
+    // Bound echo wait so a missing or partial echo never burns a full read timeout on the RT bus.
+    // Sized for 1 Mbps UART (<= ~0.62 ms wire time for an 18-servo SyncWrite) plus jitter margin.
+    const uint32_t echoTimeoutMs = std::min(
+        timeoutMs_,
+        static_cast<uint32_t>(std::max<size_t>(2U, (txLength + 29U) / 30U)));
     const size_t nEcho = serialPort_.readBytes(
-        std::span<uint8_t>(rxBuffer_.data(), txLength), timeoutMs_);
+        std::span<uint8_t>(rxBuffer_.data(), txLength), echoTimeoutMs);
     return nEcho == txLength;
 }
 
 bool Sts3215Bus::sendAndReceiveStatus(uint8_t id, size_t txLength, size_t expectedParamLen,
-                                      std::span<uint8_t> outParams) {
+                                      std::span<uint8_t> outParams,
+                                      bool allowErrorStatus,
+                                      uint8_t* outError) {
+    lastErrorId_ = id;
+    lastErrorFlags_ = 0;
+    if (outError != nullptr) {
+        *outError = 0;
+    }
+
     if (!serialPort_.isOpen() || txLength == 0) {
         return false;
     }
@@ -47,15 +60,27 @@ bool Sts3215Bus::sendAndReceiveStatus(uint8_t id, size_t txLength, size_t expect
         return false;
     }
 
+    uint8_t rxId = 0;
     uint8_t err = 0;
     size_t paramLen = 0;
     const size_t consumed = Sts3215Protocol::decodeStatusPacket(
-        std::span<const uint8_t>(rxBuffer_.data(), nRead), id, err, outParams, paramLen);
+        std::span<const uint8_t>(rxBuffer_.data(), nRead), id, rxId, err, outParams, paramLen);
 
-    return (consumed > 0 && err == 0 && paramLen == expectedParamLen);
+    if (consumed > 0) {
+        lastErrorId_ = rxId;
+        lastErrorFlags_ = err;
+        if (outError != nullptr) {
+            *outError = err;
+        }
+    }
+
+    return (consumed > 0 && paramLen == expectedParamLen && (allowErrorStatus || err == 0));
 }
 
 bool Sts3215Bus::ping(uint8_t id) {
+    lastErrorId_ = id;
+    lastErrorFlags_ = 0;
+
     if (!serialPort_.isOpen()) {
         return false;
     }
@@ -78,10 +103,15 @@ bool Sts3215Bus::ping(uint8_t id) {
         if (nRead < 6) {
             return false;
         }
+        uint8_t rxId = 0;
         uint8_t err = 0;
         size_t paramLen = 0;
         const size_t consumed = Sts3215Protocol::decodeStatusPacket(
-            std::span<const uint8_t>(rxBuffer_.data(), nRead), id, err, {}, paramLen);
+            std::span<const uint8_t>(rxBuffer_.data(), nRead), id, rxId, err, {}, paramLen);
+        if (consumed > 0) {
+            lastErrorId_ = rxId;
+            lastErrorFlags_ = err;
+        }
         return (consumed > 0 && err == 0 && paramLen == 0);
     }
 
@@ -100,11 +130,16 @@ bool Sts3215Bus::ping(uint8_t id) {
         statusOffset = txLen;
     }
 
+    uint8_t rxId = 0;
     uint8_t err = 0;
     size_t paramLen = 0;
     const size_t consumed = Sts3215Protocol::decodeStatusPacket(
         std::span<const uint8_t>(rxBuffer_.data() + statusOffset, nRead - statusOffset),
-        id, err, {}, paramLen);
+        id, rxId, err, {}, paramLen);
+    if (consumed > 0) {
+        lastErrorId_ = rxId;
+        lastErrorFlags_ = err;
+    }
     return (consumed > 0 && err == 0 && paramLen == 0);
 }
 
@@ -210,6 +245,9 @@ bool Sts3215Bus::syncWriteJointPositions(std::span<const ServoJointConfig> joint
 
 bool Sts3215Bus::syncReadFeedback(std::span<const uint8_t> servoIds,
                                   std::span<ServoFeedback> outFeedback) {
+    lastErrorId_ = 0;
+    lastErrorFlags_ = 0;
+
     if (!serialPort_.isOpen()) {
         return false;
     }
@@ -222,6 +260,9 @@ bool Sts3215Bus::syncReadFeedback(std::span<const uint8_t> servoIds,
     for (size_t i = 0; i < n; ++i) {
         outFeedback[i] = ServoFeedback{};
     }
+
+    uint8_t lastNonZeroErrId = 0;
+    uint8_t lastNonZeroErrFlags = 0;
 
     // 1. Try hardware SyncRead (0x82) on register 56, length 6
     const size_t txLen = Sts3215Protocol::encodeSyncRead(
@@ -269,12 +310,14 @@ bool Sts3215Bus::syncReadFeedback(std::span<const uint8_t> servoIds,
 
             size_t rxOffset = 0;
             std::array<uint8_t, Sts3215Protocol::kFeedbackBlockLength> params{};
-            for (size_t i = 0; i < n && rxOffset < nRead; ++i) {
+            while (rxOffset < nRead) {
+                uint8_t rxId = 0;
                 uint8_t err = 0;
                 size_t paramLen = 0;
                 const size_t consumed = Sts3215Protocol::decodeStatusPacket(
                     std::span<const uint8_t>(rxBuffer_.data() + rxOffset, nRead - rxOffset),
-                    servoIds[i],
+                    Sts3215Protocol::kBroadcastId,
+                    rxId,
                     err,
                     params,
                     paramLen);
@@ -282,18 +325,37 @@ bool Sts3215Bus::syncReadFeedback(std::span<const uint8_t> servoIds,
                     break;
                 }
                 rxOffset += consumed;
-                if (err == 0 && paramLen == Sts3215Protocol::kFeedbackBlockLength) {
-                    outFeedback[i].rawPositionTicks = Sts3215Protocol::unpackU16LE(params[0], params[1]);
-                    outFeedback[i].rawSpeed = Sts3215Protocol::unpackU16LE(params[2], params[3]);
-                    outFeedback[i].rawLoad = Sts3215Protocol::unpackU16LE(params[4], params[5]);
-                    outFeedback[i].valid = true;
+
+                size_t targetIdx = n;
+                for (size_t idx = 0; idx < n; ++idx) {
+                    if (servoIds[idx] == rxId) {
+                        targetIdx = idx;
+                        break;
+                    }
+                }
+                if (targetIdx == n) {
+                    continue;
+                }
+
+                // Preserve hardware error flags even when keeping valid feedback data.
+                if (err != 0U) {
+                    outFeedback[targetIdx].errorFlags |= err;
+                    lastNonZeroErrId = rxId;
+                    lastNonZeroErrFlags = err;
+                }
+                if (!outFeedback[targetIdx].valid &&
+                    paramLen == Sts3215Protocol::kFeedbackBlockLength) {
+                    outFeedback[targetIdx].rawPositionTicks = Sts3215Protocol::unpackU16LE(params[0], params[1]);
+                    outFeedback[targetIdx].rawSpeed = Sts3215Protocol::unpackU16LE(params[2], params[3]);
+                    outFeedback[targetIdx].rawLoad = Sts3215Protocol::unpackU16LE(params[4], params[5]);
+                    outFeedback[targetIdx].valid = true;
                 }
             }
         }
     }
 
     // 2. Bounded sequential Read (0x02) fallback for servos that did not respond to SyncRead.
-    // Caps probes per cycle and aborts on first failed read to prevent stalling the RT loop on bus disconnect.
+    // Continues across timeouts when the bus is partially alive, and aborts early only if completely silent.
     bool allValid = true;
     size_t missingCount = 0;
     for (size_t i = 0; i < n; ++i) {
@@ -303,31 +365,52 @@ bool Sts3215Bus::syncReadFeedback(std::span<const uint8_t> servoIds,
     }
 
     if (missingCount > 0) {
-        allValid = false;
+        const bool busSilent = (missingCount == n);
         std::array<uint8_t, Sts3215Protocol::kFeedbackBlockLength> seqParams{};
         size_t probesDone = 0;
+        size_t lastProbedIndex = fallbackStartIndex_;
         for (size_t offset = 0; offset < n && probesDone < kMaxSequentialFallbackPerCycle; ++offset) {
             const size_t i = (fallbackStartIndex_ + offset) % n;
             if (outFeedback[i].valid) {
                 continue;
             }
             ++probesDone;
-            if (readBytes(servoIds[i], Sts3215Protocol::kRegPresentPosition,
-                          Sts3215Protocol::kFeedbackBlockLength, seqParams)) {
+            lastProbedIndex = i;
+            const size_t seqTxLen = Sts3215Protocol::encodeRead(
+                servoIds[i],
+                Sts3215Protocol::kRegPresentPosition,
+                Sts3215Protocol::kFeedbackBlockLength,
+                txBuffer_);
+            uint8_t seqErr = 0;
+            const bool readOk = sendAndReceiveStatus(
+                servoIds[i],
+                seqTxLen,
+                Sts3215Protocol::kFeedbackBlockLength,
+                seqParams,
+                true,
+                &seqErr);
+            if (seqErr != 0U) {
+                outFeedback[i].errorFlags |= seqErr;
+                lastNonZeroErrId = servoIds[i];
+                lastNonZeroErrFlags = seqErr;
+            }
+            if (readOk) {
                 outFeedback[i].rawPositionTicks = Sts3215Protocol::unpackU16LE(seqParams[0], seqParams[1]);
                 outFeedback[i].rawSpeed = Sts3215Protocol::unpackU16LE(seqParams[2], seqParams[3]);
                 outFeedback[i].rawLoad = Sts3215Protocol::unpackU16LE(seqParams[4], seqParams[5]);
                 outFeedback[i].valid = true;
                 --missingCount;
-            } else {
-                // Stop probing immediately on timeout/disconnect so RT loop stays responsive
+            } else if (busSilent) {
+                // Stop probing immediately if the entire bus appears silent/disconnected
                 break;
             }
         }
-        fallbackStartIndex_ = (fallbackStartIndex_ + kMaxSequentialFallbackPerCycle) % n;
+        fallbackStartIndex_ = (lastProbedIndex + 1) % n;
         allValid = (missingCount == 0);
     }
 
+    lastErrorId_ = lastNonZeroErrId;
+    lastErrorFlags_ = lastNonZeroErrFlags;
     return allValid;
 }
 
@@ -348,6 +431,7 @@ bool Sts3215Bus::syncReadJointStates(std::span<const ServoJointConfig> joints,
         std::span<ServoFeedback>(rawFeedback.data(), n));
 
     for (size_t i = 0; i < n; ++i) {
+        outJointStates[i].errorFlags = rawFeedback[i].errorFlags;
         if (rawFeedback[i].valid) {
             outJointStates[i].positionRad = ticksToJointRad(rawFeedback[i].rawPositionTicks, joints[i]);
             outJointStates[i].velocityRadPerSec = rawSpeedToJointRadPerSec(rawFeedback[i].rawSpeed, joints[i]);
@@ -364,14 +448,16 @@ bool Sts3215Bus::syncReadJointStates(std::span<const ServoJointConfig> joints,
 bool Sts3215Bus::readServoHealth(uint8_t id, ServoHealth& outHealth) {
     outHealth = ServoHealth{};
     std::array<uint8_t, Sts3215Protocol::kHealthBlockLength> params{};
-    if (!readBytes(id, Sts3215Protocol::kRegPresentVoltage,
-                   Sts3215Protocol::kHealthBlockLength, params)) {
+    const size_t txLen = Sts3215Protocol::encodeRead(
+        id, Sts3215Protocol::kRegPresentVoltage, Sts3215Protocol::kHealthBlockLength, txBuffer_);
+    uint8_t err = 0;
+    if (!sendAndReceiveStatus(id, txLen, Sts3215Protocol::kHealthBlockLength, params, true, &err)) {
         return false;
     }
 
     outHealth.voltageVolts = static_cast<double>(params[0]) * 0.1;
     outHealth.temperatureCelsius = params[1];
-    outHealth.hardwareErrorFlags = params[3];
+    outHealth.hardwareErrorFlags = static_cast<uint8_t>(params[3] | err);
     outHealth.valid = true;
     return true;
 }

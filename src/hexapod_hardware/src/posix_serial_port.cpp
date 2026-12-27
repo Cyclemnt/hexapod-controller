@@ -190,7 +190,8 @@ size_t PosixSerialPort::readBytes(std::span<uint8_t> buffer, uint32_t timeoutMs)
 
 void PosixSerialPort::flush() noexcept {
     if (fd_ >= 0) {
-        ::tcflush(fd_, TCIOFLUSH);
+        // Flush RX only so any pending outbound TX bytes (e.g. end of SyncWrite) are not truncated.
+        ::tcflush(fd_, TCIFLUSH);
     }
 }
 

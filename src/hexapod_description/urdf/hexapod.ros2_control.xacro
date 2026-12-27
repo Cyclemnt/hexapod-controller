@@ -2,7 +2,7 @@
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro">
 
   <xacro:macro name="hexapod_ros2_control"
-               params="name use_sim:=true serial_port:='' baud_rate:=1000000 max_torque_nm:=3.0 read_timeout_ms:=12 half_duplex_echo:=auto min_voltage_v:=6.5 max_temperature_c:=70 fault_debounce_count:=3 shutdown_on_fault:=true command_watchdog_topic:='' command_watchdog_timeout_sec:=0.0 hardware_params_file:=''">
+               params="name use_sim:=true serial_port:='' baud_rate:=1000000 max_torque_nm:=3.0 read_timeout_ms:=6 half_duplex_echo:=auto min_voltage_v:=6.5 max_temperature_c:=70 fault_debounce_count:=3 shutdown_on_fault:=true command_watchdog_topic:='' command_watchdog_timeout_sec:=0.0 hardware_params_file:=''">
     <xacro:property name="has_hw_yaml" value="${hardware_params_file != ''}"/>
     <xacro:if value="${has_hw_yaml}">
       <xacro:property name="hw_cfg" value="${xacro.load_yaml(hardware_params_file)}"/>

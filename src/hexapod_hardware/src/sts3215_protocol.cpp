@@ -128,9 +128,11 @@ size_t Sts3215Protocol::encodeSyncRead(uint8_t regAddr, uint8_t readLengthPerSer
 
 size_t Sts3215Protocol::decodeStatusPacket(std::span<const uint8_t> rxBuffer,
                                            uint8_t expectedId,
+                                           uint8_t& outId,
                                            uint8_t& outError,
                                            std::span<uint8_t> outParams,
                                            size_t& outParamLen) noexcept {
+    outId = 0;
     outError = 0;
     outParamLen = 0;
 
@@ -151,7 +153,7 @@ size_t Sts3215Protocol::decodeStatusPacket(std::span<const uint8_t> rxBuffer,
 
         const size_t totalLen = 4 + static_cast<size_t>(length);
         if (i + totalLen > rxBuffer.size()) {
-            return 0;
+            continue;
         }
 
         const uint8_t expectedCrc = computeChecksum(rxBuffer.subspan(i + 2, totalLen - 3));
@@ -164,15 +166,16 @@ size_t Sts3215Protocol::decodeStatusPacket(std::span<const uint8_t> rxBuffer,
             continue;
         }
 
-        outError = rxBuffer[i + 4];
         const size_t paramCount = static_cast<size_t>(length) - 2;
         if (paramCount > outParams.size()) {
-            return 0;
+            continue;
         }
 
         for (size_t p = 0; p < paramCount; ++p) {
             outParams[p] = rxBuffer[i + 5 + p];
         }
+        outId = id;
+        outError = rxBuffer[i + 4];
         outParamLen = paramCount;
         return i + totalLen;
     }

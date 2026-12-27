@@ -29,31 +29,47 @@ Bno055ImuNode::Bno055ImuNode(const rclcpp::NodeOptions& options)
     timer_ = rclcpp::create_timer(this, get_clock(), period, [this]() { timerCallback(); });
 }
 
+void Bno055ImuNode::scheduleInitRetry() noexcept {
+    nextInitAttempt_ = std::chrono::steady_clock::now() + retryDelay_;
+    retryDelay_ = std::min(retryDelay_ * 2, kMaxRetryDelay);
+}
+
 void Bno055ImuNode::tryInitializeSensor() {
     if (!i2cBus_.isOpen() && !i2cBus_.open(i2cDevice_, i2cAddress_)) {
+        const double delaySec = static_cast<double>(retryDelay_.count()) / 1000.0;
         RCLCPP_WARN_THROTTLE(
             get_logger(), *get_clock(), 5000,
-            "Unable to open I2C device '%s' at 0x%02X.", i2cDevice_.c_str(), i2cAddress_);
+            "Unable to open I2C device '%s' at 0x%02X (retrying in %.1f s).",
+            i2cDevice_.c_str(), i2cAddress_, delaySec);
         sensorReady_ = false;
+        scheduleInitRetry();
         return;
     }
 
     if (!driver_.initialize()) {
+        const double delaySec = static_cast<double>(retryDelay_.count()) / 1000.0;
         RCLCPP_WARN_THROTTLE(
             get_logger(), *get_clock(), 5000,
-            "BNO055 initialization failed on '%s' (0x%02X).", i2cDevice_.c_str(), i2cAddress_);
+            "BNO055 initialization failed on '%s' (0x%02X, retrying in %.1f s).",
+            i2cDevice_.c_str(), i2cAddress_, delaySec);
         sensorReady_ = false;
+        scheduleInitRetry();
         return;
     }
 
     sensorReady_ = true;
     consecutiveErrors_ = 0;
+    retryDelay_ = kInitialRetryDelay;
+    nextInitAttempt_ = {};
     RCLCPP_INFO(get_logger(), "BNO055 IMU initialized on '%s' (0x%02X) at %.1f Hz (frame: %s).",
                 i2cDevice_.c_str(), i2cAddress_, publishRateHz_, frameId_.c_str());
 }
 
 void Bno055ImuNode::timerCallback() {
     if (!sensorReady_) {
+        if (std::chrono::steady_clock::now() < nextInitAttempt_) {
+            return;
+        }
         tryInitializeSensor();
         return;
     }
@@ -68,6 +84,9 @@ void Bno055ImuNode::timerCallback() {
             RCLCPP_ERROR(get_logger(), "BNO055 stalled; attempting I2C bus re-initialization.");
             i2cBus_.close();
             sensorReady_ = false;
+            consecutiveErrors_ = 0;
+            retryDelay_ = kInitialRetryDelay;
+            scheduleInitRetry();
         }
         return;
     }

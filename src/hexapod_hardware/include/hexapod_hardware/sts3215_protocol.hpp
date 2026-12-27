@@ -73,6 +73,7 @@ public:
     // Returns total bytes consumed from rxBuffer (0 if no valid packet found).
     [[nodiscard]] static size_t decodeStatusPacket(std::span<const uint8_t> rxBuffer,
                                                    uint8_t expectedId,
+                                                   uint8_t& outId,
                                                    uint8_t& outError,
                                                    std::span<uint8_t> outParams,
                                                    size_t& outParamLen) noexcept;

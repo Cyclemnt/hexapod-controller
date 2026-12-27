@@ -147,8 +147,8 @@ bool HexapodSystemHardware::disableAllTorque() {
         if (!bus_->setTorqueEnable(jointConfigs_[i].servoId, false)) {
             RCLCPP_WARN_THROTTLE(
                 logger_, *steadyClock_, 2000,
-                "Failed to disable torque for servo ID %u.",
-                jointConfigs_[i].servoId);
+                "Failed to disable torque for servo ID %u (err=0x%02X).",
+                jointConfigs_[i].servoId, bus_->getLastErrorFlags());
             allDisabled = false;
         }
     }
@@ -487,6 +487,14 @@ hardware_interface::CallbackReturn HexapodSystemHardware::on_activate(
     // 1. Read real servo positions before enabling torque (zero jump)
     if (!bus_->syncReadJointStates(jointConfigs_, feedbackScratch_)) {
         RCLCPP_ERROR(logger_, "Failed to read initial positions from all 18 servos on activation.");
+        for (size_t i = 0; i < kNumJoints; ++i) {
+            if (!feedbackScratch_[i].valid || feedbackScratch_[i].errorFlags != 0U) {
+                RCLCPP_ERROR(logger_, "  servo ID %u: valid=%s, err=0x%02X.",
+                             servoIdsScratch_[i],
+                             feedbackScratch_[i].valid ? "true" : "false",
+                             feedbackScratch_[i].errorFlags);
+            }
+        }
         return hardware_interface::CallbackReturn::ERROR;
     }
 
@@ -496,16 +504,23 @@ hardware_interface::CallbackReturn HexapodSystemHardware::on_activate(
         hwStatesEff_[i] = feedbackScratch_[i].effortNm;
         hwCommands_[i] = hwStatesPos_[i];
         healthStates_[i] = ServoHealth{};
+        if (feedbackScratch_[i].errorFlags != 0U) {
+            RCLCPP_WARN(logger_,
+                        "Servo ID %u reported hardware error status during activation read: err=0x%02X.",
+                        servoIdsScratch_[i], feedbackScratch_[i].errorFlags);
+        }
     }
 
     // 2. Configure motion profile (Accel=0, GoalTime=0, GoalSpeed=0) and enable torque
     for (size_t i = 0; i < kNumJoints; ++i) {
         const uint8_t id = jointConfigs_[i].servoId;
         if (!bus_->configureMotionProfile(id, 0, 0, 0)) {
-            RCLCPP_WARN(logger_, "Failed to configure motion profile for servo ID %u.", id);
+            RCLCPP_WARN(logger_, "Failed to configure motion profile for servo ID %u (err=0x%02X).",
+                        id, bus_->getLastErrorFlags());
         }
         if (!bus_->setTorqueEnable(id, true)) {
-            RCLCPP_ERROR(logger_, "Failed to enable torque for servo ID %u.", id);
+            RCLCPP_ERROR(logger_, "Failed to enable torque for servo ID %u (err=0x%02X).",
+                         id, bus_->getLastErrorFlags());
             return hardware_interface::CallbackReturn::ERROR;
         }
     }
@@ -610,18 +625,51 @@ void HexapodSystemHardware::publishDiagnosticsIfDue() {
 }
 
 hardware_interface::return_type HexapodSystemHardware::read(
-    const rclcpp::Time& /*time*/, const rclcpp::Duration& /*period*/) {
+    const rclcpp::Time& /*time*/, const rclcpp::Duration& period) {
     if (!bus_) {
         return hardware_interface::return_type::ERROR;
     }
 
+    const rclcpp::Time readStart = steadyClock_->now();
+
     const bool allOk = bus_->syncReadJointStates(jointConfigs_, feedbackScratch_);
+    bool hasServoError = false;
+    std::array<char, 256> errSummary{};
+    size_t errOffset = 0;
+
     for (size_t i = 0; i < kNumJoints; ++i) {
         if (feedbackScratch_[i].valid) {
             hwStatesPos_[i] = feedbackScratch_[i].positionRad;
             hwStatesVel_[i] = feedbackScratch_[i].velocityRadPerSec;
             hwStatesEff_[i] = feedbackScratch_[i].effortNm;
         }
+        if (feedbackScratch_[i].errorFlags != 0U) {
+            hasServoError = true;
+            if (errOffset + 1 < errSummary.size()) {
+                const int written = std::snprintf(
+                    errSummary.data() + errOffset,
+                    errSummary.size() - errOffset,
+                    "%sID %u: 0x%02X",
+                    (errOffset > 0) ? ", " : "",
+                    static_cast<unsigned int>(servoIdsScratch_[i]),
+                    static_cast<unsigned int>(feedbackScratch_[i].errorFlags));
+                if (written > 0) {
+                    const size_t step = static_cast<size_t>(written);
+                    if (step < errSummary.size() - errOffset) {
+                        errOffset += step;
+                    } else {
+                        errOffset = errSummary.size() - 1;
+                    }
+                }
+            }
+        }
+    }
+
+    if (hasServoError) {
+        RCLCPP_WARN_THROTTLE(
+            logger_, *steadyClock_, 2000,
+            "Servo hardware error status reported during syncReadJointStates (%s).",
+            errSummary.data());
     }
 
     if (!allOk) {
@@ -630,33 +678,58 @@ hardware_interface::return_type HexapodSystemHardware::read(
             "Transient serial read error during syncReadJointStates (partial feedback kept).");
     }
 
-    // Round-robin health telemetry: 1 servo per RT cycle (~100 us at 1 Mbps)
-    const uint8_t targetId = servoIdsScratch_[telemetryIndex_];
-    ServoHealth& health = healthStates_[telemetryIndex_];
-    if (bus_->readServoHealth(targetId, health) && health.valid) {
-        const bool underVoltage = (health.voltageVolts < minVoltageV_);
-        const bool servoFault = (health.temperatureCelsius > maxTemperatureC_) ||
-                                (health.hardwareErrorFlags != 0U);
+    // Round-robin health telemetry: 1 servo per RT cycle (~100 us at 1 Mbps).
+    // Only poll health when syncReadJointStates() succeeded to protect the RT cycle budget on bus errors.
+    if (allOk) {
+        const uint8_t targetId = servoIdsScratch_[telemetryIndex_];
+        ServoHealth& health = healthStates_[telemetryIndex_];
+        if (bus_->readServoHealth(targetId, health) && health.valid) {
+            if (health.hardwareErrorFlags != 0U) {
+                RCLCPP_WARN_THROTTLE(
+                    logger_, *steadyClock_, 2000,
+                    "Servo ID %u reported hardware error status in health read: err=0x%02X (V=%.1fV, T=%uC).",
+                    targetId, health.hardwareErrorFlags, health.voltageVolts, health.temperatureCelsius);
+            }
 
-        voltageDebounceCounter_ = underVoltage ? (voltageDebounceCounter_ + 1U) : 0U;
-        servoVoltageCounters_[telemetryIndex_] =
-            underVoltage ? (servoVoltageCounters_[telemetryIndex_] + 1U) : 0U;
-        servoFaultCounters_[telemetryIndex_] =
-            servoFault ? (servoFaultCounters_[telemetryIndex_] + 1U) : 0U;
+            const bool underVoltage = (health.voltageVolts < minVoltageV_);
+            const bool servoFault = (health.temperatureCelsius > maxTemperatureC_) ||
+                                    (health.hardwareErrorFlags != 0U);
 
-        if (voltageDebounceCounter_ >= faultDebounceCount_ ||
-            servoVoltageCounters_[telemetryIndex_] >= faultDebounceCount_ ||
-            servoFaultCounters_[telemetryIndex_] >= faultDebounceCount_) {
-            lastFaultServoId_ = targetId;
-            lastFaultVoltageV_ = health.voltageVolts;
-            lastFaultTempC_ = health.temperatureCelsius;
-            lastFaultErrMask_ = health.hardwareErrorFlags;
-            safetyTripped_.store(true, std::memory_order_release);
+            voltageDebounceCounter_ = underVoltage ? (voltageDebounceCounter_ + 1U) : 0U;
+            servoVoltageCounters_[telemetryIndex_] =
+                underVoltage ? (servoVoltageCounters_[telemetryIndex_] + 1U) : 0U;
+            servoFaultCounters_[telemetryIndex_] =
+                servoFault ? (servoFaultCounters_[telemetryIndex_] + 1U) : 0U;
+
+            if (voltageDebounceCounter_ >= faultDebounceCount_ ||
+                servoVoltageCounters_[telemetryIndex_] >= faultDebounceCount_ ||
+                servoFaultCounters_[telemetryIndex_] >= faultDebounceCount_) {
+                lastFaultServoId_ = targetId;
+                lastFaultVoltageV_ = health.voltageVolts;
+                lastFaultTempC_ = health.temperatureCelsius;
+                lastFaultErrMask_ = health.hardwareErrorFlags;
+                safetyTripped_.store(true, std::memory_order_release);
+            }
+        } else if (bus_->getLastErrorFlags() != 0U) {
+            RCLCPP_WARN_THROTTLE(
+                logger_, *steadyClock_, 2000,
+                "Servo ID %u reported hardware error status during readServoHealth: err=0x%02X.",
+                bus_->getLastErrorId(), bus_->getLastErrorFlags());
         }
+        telemetryIndex_ = (telemetryIndex_ + 1U) % kNumJoints;
     }
-    telemetryIndex_ = (telemetryIndex_ + 1U) % kNumJoints;
 
     publishDiagnosticsIfDue();
+
+    const double readDurationMs = (steadyClock_->now() - readStart).seconds() * 1000.0;
+    const double periodMs = period.seconds() * 1000.0;
+    if (periodMs > 0.0 && readDurationMs > periodMs) {
+        RCLCPP_WARN_THROTTLE(
+            logger_, *steadyClock_, 2000,
+            "Hardware read() overran control period (%.2f ms > %.2f ms).",
+            readDurationMs, periodMs);
+    }
+
     return hardware_interface::return_type::OK;
 }
 
@@ -683,6 +756,16 @@ hardware_interface::return_type HexapodSystemHardware::write(
             RCLCPP_ERROR(
                 logger_,
                 "Safety reset aborted: failed to read fresh positions from all 18 servos.");
+            for (size_t i = 0; i < kNumJoints; ++i) {
+                if (!feedbackScratch_[i].valid || feedbackScratch_[i].errorFlags != 0U) {
+                    RCLCPP_ERROR(
+                        logger_,
+                        "  servo ID %u: valid=%s, err=0x%02X.",
+                        servoIdsScratch_[i],
+                        feedbackScratch_[i].valid ? "true" : "false",
+                        feedbackScratch_[i].errorFlags);
+                }
+            }
             safetyTripped_.store(true, std::memory_order_release);
         } else {
             for (size_t i = 0; i < kNumJoints; ++i) {
@@ -690,6 +773,12 @@ hardware_interface::return_type HexapodSystemHardware::write(
                 hwStatesVel_[i] = feedbackScratch_[i].velocityRadPerSec;
                 hwStatesEff_[i] = feedbackScratch_[i].effortNm;
                 hwCommands_[i] = hwStatesPos_[i];
+                if (feedbackScratch_[i].errorFlags != 0U) {
+                    RCLCPP_WARN(
+                        logger_,
+                        "Servo ID %u reported hardware error status during safety reset read: err=0x%02X.",
+                        servoIdsScratch_[i], feedbackScratch_[i].errorFlags);
+                }
             }
 
             bool allTorqueEnabled = true;
@@ -697,8 +786,8 @@ hardware_interface::return_type HexapodSystemHardware::write(
                 if (!bus_->setTorqueEnable(servoIdsScratch_[i], true)) {
                     RCLCPP_ERROR(
                         logger_,
-                        "Safety reset failed: could not re-enable torque for servo ID %u.",
-                        servoIdsScratch_[i]);
+                        "Safety reset failed: could not re-enable torque for servo ID %u (err=0x%02X).",
+                        servoIdsScratch_[i], bus_->getLastErrorFlags());
                     allTorqueEnabled = false;
                 }
             }

@@ -1,6 +1,7 @@
 #ifndef HEXAPOD_HARDWARE_BNO055_IMU_NODE_HPP_
 #define HEXAPOD_HARDWARE_BNO055_IMU_NODE_HPP_
 
+#include <chrono>
 #include <cstdint>
 #include <string>
 
@@ -17,6 +18,9 @@ public:
     explicit Bno055ImuNode(const rclcpp::NodeOptions& options = rclcpp::NodeOptions());
 
 private:
+    static constexpr std::chrono::milliseconds kInitialRetryDelay{500};
+    static constexpr std::chrono::milliseconds kMaxRetryDelay{5000};
+
     struct Quat {
         double w{1.0};
         double x{0.0};
@@ -26,6 +30,7 @@ private:
 
     void timerCallback();
     void tryInitializeSensor();
+    void scheduleInitRetry() noexcept;
     static Quat rpyDegToQuat(double rollDeg, double pitchDeg, double yawDeg) noexcept;
     static Quat multiplyQuat(const Quat& a, const Quat& b) noexcept;
     static void rotateVectorByQuat(const Quat& q, double vx, double vy, double vz,
@@ -43,6 +48,8 @@ private:
 
     bool sensorReady_{false};
     uint32_t consecutiveErrors_{0};
+    std::chrono::steady_clock::time_point nextInitAttempt_{};
+    std::chrono::milliseconds retryDelay_{kInitialRetryDelay};
 
     rclcpp::Publisher<sensor_msgs::msg::Imu>::SharedPtr imuPublisher_{};
     rclcpp::TimerBase::SharedPtr timer_{};

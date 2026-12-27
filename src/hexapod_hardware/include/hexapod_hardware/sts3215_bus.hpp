@@ -21,6 +21,7 @@ struct ServoFeedback {
     uint16_t rawPositionTicks{2048};
     uint16_t rawSpeed{0};
     uint16_t rawLoad{0};
+    uint8_t errorFlags{0};
     bool valid{false};
 };
 
@@ -28,6 +29,7 @@ struct JointFeedback {
     double positionRad{0.0};
     double velocityRadPerSec{0.0};
     double effortNm{0.0};
+    uint8_t errorFlags{0};
     bool valid{false};
 };
 
@@ -88,16 +90,24 @@ public:
     void setHalfDuplexEcho(bool enabled) noexcept { halfDuplexEcho_ = enabled; }
     [[nodiscard]] bool hasHalfDuplexEcho() const noexcept { return halfDuplexEcho_; }
 
+    // Last status packet error metadata (updated by ping, sendAndReceiveStatus, and syncReadFeedback).
+    [[nodiscard]] uint8_t getLastErrorId() const noexcept { return lastErrorId_; }
+    [[nodiscard]] uint8_t getLastErrorFlags() const noexcept { return lastErrorFlags_; }
+
 private:
     [[nodiscard]] bool drainEcho(size_t txLength);
     [[nodiscard]] bool sendAndReceiveStatus(uint8_t id, size_t txLength, size_t expectedParamLen,
-                                            std::span<uint8_t> outParams);
+                                            std::span<uint8_t> outParams,
+                                            bool allowErrorStatus = false,
+                                            uint8_t* outError = nullptr);
 
     PosixSerialPort& serialPort_;
     double maxTorqueNm_{Sts3215Protocol::kDefaultMaxTorqueNm};
     uint32_t timeoutMs_{5};
     bool halfDuplexEcho_{false};
     size_t fallbackStartIndex_{0};
+    uint8_t lastErrorId_{0};
+    uint8_t lastErrorFlags_{0};
 
     // Pre-allocated buffers for zero-allocation real-time SyncWrite / SyncRead
     std::array<uint8_t, kTxBufferSize> txBuffer_{};
