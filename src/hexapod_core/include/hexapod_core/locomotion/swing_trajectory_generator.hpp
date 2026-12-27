@@ -1,6 +1,8 @@
 #ifndef HEXAPOD_CORE_LOCOMOTION_SWING_TRAJECTORY_GENERATOR_HPP_
 #define HEXAPOD_CORE_LOCOMOTION_SWING_TRAJECTORY_GENERATOR_HPP_
 
+#include <limits>
+
 #include "hexapod_core/math/point_3d.hpp"
 #include "hexapod_core/math/quintic_spline.hpp"
 
@@ -12,6 +14,7 @@ struct SwingConfig {
     double apexRatio{0.50};            // Ratio of swing duration where clearance apex occurs (0.0 < ratio < 1.0)
     double maxProbingDistance{0.050};  // Maximum downward probing depth below nominal target (meters)
     double verticalMarginRatio{0.0};   // Ratio of swing at liftoff AND landing with vertical-only motion [0.0, 0.45]
+    double maxApexZ{std::numeric_limits<double>::infinity()};  // Optional upper bound on replan apex Z (meters)
 };
 
 struct TrajectoryPoint {

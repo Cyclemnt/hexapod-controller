@@ -83,6 +83,7 @@ public:
 private:
     void computeNominalFeet() noexcept;
     void resetFeetToNominal() noexcept;
+    [[nodiscard]] double computeDefaultMaxApexZ() const noexcept;
     [[nodiscard]] bool isVelocityCommandZero() const noexcept;
     void resetTerrainFilter() noexcept;
     [[nodiscard]] BodyPoseCommand updateTerrainAndPose(double dt) noexcept;

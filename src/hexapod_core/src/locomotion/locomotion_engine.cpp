@@ -28,6 +28,10 @@ LocomotionEngine::LocomotionEngine(const LocomotionEngineConfig& config) noexcep
         .minAngleRad = -HexapodGeometry::kTibiaLimitRad,
         .maxAngleRad = HexapodGeometry::kTibiaLimitRad,
     };
+    
+    if (!std::isfinite(config_.legConfig.swingConfig.maxApexZ)) {
+        config_.legConfig.swingConfig.maxApexZ = computeDefaultMaxApexZ();
+    }
 
     for (size_t i = 0; i < kNumLegs; ++i) {
         const auto mounting = HexapodGeometry::getLegMountingByIndex(static_cast<uint8_t>(i));
@@ -38,7 +42,7 @@ LocomotionEngine::LocomotionEngine(const LocomotionEngineConfig& config) noexcep
             Joint(static_cast<uint8_t>(i * 3 + 1), coxaLimits),
             Joint(static_cast<uint8_t>(i * 3 + 2), femurLimits),
             Joint(static_cast<uint8_t>(i * 3 + 3), tibiaLimits));
-        legControllers_[i] = LegLocomotionController(static_cast<uint8_t>(i), config.legConfig);
+        legControllers_[i] = LegLocomotionController(static_cast<uint8_t>(i), config_.legConfig);
     }
 
     state_ = LocomotionState::kSitting;
@@ -55,6 +59,18 @@ void LocomotionEngine::computeNominalFeet() noexcept {
         const Point3D nominalLegFrame{config_.stanceRadius, 0.0, config_.targetStandingHeight - mountZ};
         nominalFeetInBody_[i] = legs_[i].getMounting().getTransform().transformPoint(nominalLegFrame);
     }
+}
+
+double LocomotionEngine::computeDefaultMaxApexZ() const noexcept {
+    const auto dims = HexapodGeometry::getDefaultLegDimensions();
+    const double effTibia = std::hypot(dims.tibiaFootX, dims.tibiaFootZ);
+    const double maxReach = (dims.femurLength + effTibia) * 0.98;
+    const double radial = std::max(0.0, config_.stanceRadius - dims.coxaLength);
+    const double maxReachZ = std::sqrt(std::max(0.0, maxReach * maxReach - radial * radial));
+    const double geometricMaxBodyZ = HexapodGeometry::kCoxaMountZ + maxReachZ;
+    // Stay safely inside kFemurLimitRad (1.40 rad) across the stroke (at radial=0.055..0.125 m, femur <= ~1.18 rad)
+    const double jointSafeMaxBodyZ = HexapodGeometry::kCoxaMountZ - 0.035;
+    return std::min(geometricMaxBodyZ, jointSafeMaxBodyZ);
 }
 
 void LocomotionEngine::resetFeetToNominal() noexcept {
@@ -260,6 +276,7 @@ void LocomotionEngine::applyLegTargets(std::array<Point3D, kNumLegs>& targetsBod
         const double radial = rXY - dims.coxaLength;
         const double dist = std::hypot(radial, legPt.z);
         const double effTibia = std::hypot(dims.tibiaFootX, dims.tibiaFootZ);
+        const double minReach = std::abs(dims.femurLength - effTibia) * 1.02;
         const double maxReach = (dims.femurLength + effTibia) * 0.98;
         if (dist > maxReach && dist > 1e-6) {
             const double scale = maxReach / dist;
@@ -267,8 +284,34 @@ void LocomotionEngine::applyLegTargets(std::array<Point3D, kNumLegs>& targetsBod
             if (rXY > 1e-6) {
                 legPt.x *= newRXY / rXY;
                 legPt.y *= newRXY / rXY;
+            } else {
+                legPt.x = newRXY;
+                legPt.y = 0.0;
             }
             legPt.z *= scale;
+            leg.setTargetInLegFrame(legPt);
+        } else if (dist < minReach) {
+            double newRadial = minReach;
+            double newZ = 0.0;
+            if (dist > 1e-6) {
+                const double scale = minReach / dist;
+                newRadial = radial * scale;
+                newZ = legPt.z * scale;
+            }
+            double newRXY = dims.coxaLength + newRadial;
+            if (newRXY < 0.0) {
+                newRXY = 0.0;
+                const double zMag = std::sqrt(std::max(0.0, minReach * minReach - dims.coxaLength * dims.coxaLength));
+                newZ = (legPt.z <= 0.0) ? -zMag : zMag;
+            }
+            if (rXY > 1e-6) {
+                legPt.x *= newRXY / rXY;
+                legPt.y *= newRXY / rXY;
+            } else {
+                legPt.x = newRXY;
+                legPt.y = 0.0;
+            }
+            legPt.z = newZ;
             leg.setTargetInLegFrame(legPt);
         }
     }
@@ -292,10 +335,13 @@ LegLocomotionController& LocomotionEngine::getLegController(size_t legIndex) noe
 
 void LocomotionEngine::setConfig(const LocomotionEngineConfig& config) noexcept {
     config_ = config;
-    gaitScheduler_.setConfig(config.gaitConfig);
-    terrainEstimator_.setConfig(config.terrainConfig);
+    if (!std::isfinite(config_.legConfig.swingConfig.maxApexZ)) {
+        config_.legConfig.swingConfig.maxApexZ = computeDefaultMaxApexZ();
+    }
+    gaitScheduler_.setConfig(config_.gaitConfig);
+    terrainEstimator_.setConfig(config_.terrainConfig);
     for (auto& lc : legControllers_) {
-        lc.setConfig(config.legConfig);
+        lc.setConfig(config_.legConfig);
     }
     computeNominalFeet();
     if (state_ != LocomotionState::kLocomotion) {
@@ -523,15 +569,18 @@ void LocomotionEngine::updateLocomotion(double dt) noexcept {
         const Point3D measuredNominal = previousEffPose_.applyBodyFk(legs_[i].getCurrentFootInBodyFrame());
         const Point3D plannedTouchdown = computeTerrainAwareTarget(i);
 
-        if (!probingEnabled && gaitScheduler_.hasTouchdownOccurred(i) && !legControllers_[i].isStance()) {
+        if (!probingEnabled && gaitScheduler_.hasTouchdownOccurred(i) &&
+            !legControllers_[i].isStance() && !legControllers_[i].isReflex()) {
             const Point3D landingPos = legControllers_[i].getTrajectoryGenerator().getTargetPosition();
             legControllers_[i].forceStance(landingPos);
-            legs_[i].setTargetInBodyFrame(landingPos);
+            legs_[i].setTargetInBodyFrame(previousEffPose_.applyBodyIk(landingPos));
         }
 
         const bool allowLegLiftoff = !isCmdZero || legNeedsCentering[i];
         if (allowLegLiftoff && gaitScheduler_.hasLiftoffOccurred(i)) {
-            const Point3D startNominal = legControllers_[i].getStancePositionBodyFrame();
+            const Point3D startNominal = legControllers_[i].isStance()
+                ? legControllers_[i].getStancePositionBodyFrame()
+                : (hasJointFeedback_ ? measuredNominal : legControllers_[i].getTargetFootBodyFrame());
             const Point3D liftStanceVel = gaitScheduler_.calculateStanceVelocity(activeLinVel, activeAngVel, startNominal);
             const Point3D touchStanceVel = gaitScheduler_.calculateStanceVelocity(activeLinVel, activeAngVel, plannedTouchdown);
             legControllers_[i].initiateSwing(startNominal, plannedTouchdown, gaitScheduler_.getSwingDuration(),

@@ -30,7 +30,12 @@ void SwingTrajectoryGenerator::replan(const TrajectoryPoint& currentState, const
     liftoffStanceVel_ = Point3D{0.0, 0.0, 0.0};
     // Keep touchdownStanceVel_ from reset() so the landing margin keeps compensating chassis motion
     swingDurationSec_ = (remainingDurationSec > 1e-4) ? remainingDurationSec : 1e-4;
-    apexZ_ = std::max(currentState.position.z, newTarget.z) + config_.stepHeight + stepHeightBoost;
+    
+    const double clampedBoost = std::max(0.0, stepHeightBoost);
+    const double desiredApex = std::max(currentState.position.z + clampedBoost,
+                                        newTarget.z + config_.stepHeight + clampedBoost);
+    const double maxApex = std::max(newTarget.z, config_.maxApexZ);
+    apexZ_ = std::min(desiredApex, maxApex);
 
     // Start horizontal motion immediately to preserve C^2 continuity with currentState
     planTrajectory(currentState, newTarget, swingDurationSec_, apexZ_, 0.0);
