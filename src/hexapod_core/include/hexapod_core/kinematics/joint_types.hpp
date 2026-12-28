@@ -6,8 +6,6 @@ namespace hexapod::core {
 struct JointLimits {
     double minAngleRad{-1.40};
     double maxAngleRad{1.40};
-    // double maxVelocityRadPerSec{4.7};
-    // double maxEffortNm{3.0};
 };
 
 struct LegJointAngles {
