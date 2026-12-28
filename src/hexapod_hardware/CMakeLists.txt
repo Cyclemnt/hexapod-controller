@@ -36,6 +36,7 @@ target_include_directories(${PROJECT_NAME} PUBLIC
 ament_target_dependencies(${PROJECT_NAME}
   rclcpp
   rclcpp_lifecycle
+  sensor_msgs
   std_msgs
   std_srvs
   diagnostic_msgs

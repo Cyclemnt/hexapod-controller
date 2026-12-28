@@ -44,7 +44,8 @@ struct ServoHealth {
 class Sts3215Bus {
 public:
     static constexpr size_t kMaxServos = 18;
-    static constexpr size_t kMaxSequentialFallbackPerCycle = 2;
+    static constexpr size_t kMaxSequentialFallbackPerCycle = 1;
+    static constexpr uint32_t kMaxSingleReadTimeoutMs = 3;
     static constexpr size_t kTxBufferSize = 256;
     static constexpr size_t kRxBufferSize = 512;
 
@@ -53,12 +54,14 @@ public:
                         uint32_t timeoutMs = 5) noexcept;
 
     [[nodiscard]] bool ping(uint8_t id);
-    [[nodiscard]] bool setTorqueEnable(uint8_t id, bool enable);
+    [[nodiscard]] bool setTorqueEnable(uint8_t id, bool enable, uint32_t timeoutOverrideMs = 0);
     [[nodiscard]] bool configureMotionProfile(uint8_t id, uint8_t accel = 0,
                                               uint16_t goalTime = 0, uint16_t goalSpeed = 0);
 
-    [[nodiscard]] bool writeByte(uint8_t id, uint8_t regAddr, uint8_t value);
-    [[nodiscard]] bool writeWord(uint8_t id, uint8_t regAddr, uint16_t value);
+    [[nodiscard]] bool writeByte(uint8_t id, uint8_t regAddr, uint8_t value,
+                                 uint32_t timeoutOverrideMs = 0);
+    [[nodiscard]] bool writeWord(uint8_t id, uint8_t regAddr, uint16_t value,
+                                 uint32_t timeoutOverrideMs = 0);
     [[nodiscard]] bool readBytes(uint8_t id, uint8_t regAddr, uint8_t length,
                                  std::span<uint8_t> outData);
 
@@ -99,7 +102,8 @@ private:
     [[nodiscard]] bool sendAndReceiveStatus(uint8_t id, size_t txLength, size_t expectedParamLen,
                                             std::span<uint8_t> outParams,
                                             bool allowErrorStatus = false,
-                                            uint8_t* outError = nullptr);
+                                            uint8_t* outError = nullptr,
+                                            uint32_t timeoutOverrideMs = 0);
 
     PosixSerialPort& serialPort_;
     uint32_t timeoutMs_{5};

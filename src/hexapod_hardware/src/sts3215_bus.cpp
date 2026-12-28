@@ -28,7 +28,8 @@ bool Sts3215Bus::drainEcho(size_t txLength) {
 bool Sts3215Bus::sendAndReceiveStatus(uint8_t id, size_t txLength, size_t expectedParamLen,
                                       std::span<uint8_t> outParams,
                                       bool allowErrorStatus,
-                                      uint8_t* outError) {
+                                      uint8_t* outError,
+                                      uint32_t timeoutOverrideMs) {
     lastErrorId_ = id;
     lastErrorFlags_ = 0;
     if (outError != nullptr) {
@@ -38,6 +39,9 @@ bool Sts3215Bus::sendAndReceiveStatus(uint8_t id, size_t txLength, size_t expect
     if (!serialPort_.isOpen() || txLength == 0) {
         return false;
     }
+
+    const uint32_t effectiveTimeoutMs =
+        (timeoutOverrideMs > 0U) ? std::min(timeoutMs_, timeoutOverrideMs) : timeoutMs_;
 
     serialPort_.flush();
     if (!serialPort_.writeBytes(std::span<const uint8_t>(txBuffer_.data(), txLength))) {
@@ -54,7 +58,7 @@ bool Sts3215Bus::sendAndReceiveStatus(uint8_t id, size_t txLength, size_t expect
     }
 
     const size_t nRead = serialPort_.readBytes(
-        std::span<uint8_t>(rxBuffer_.data(), expectedRxLen), timeoutMs_);
+        std::span<uint8_t>(rxBuffer_.data(), expectedRxLen), effectiveTimeoutMs);
     if (nRead < 6) {
         return false;
     }
@@ -142,8 +146,8 @@ bool Sts3215Bus::ping(uint8_t id) {
     return (consumed > 0 && err == 0 && paramLen == 0);
 }
 
-bool Sts3215Bus::setTorqueEnable(uint8_t id, bool enable) {
-    return writeByte(id, Sts3215Protocol::kRegTorqueEnable, enable ? 1U : 0U);
+bool Sts3215Bus::setTorqueEnable(uint8_t id, bool enable, uint32_t timeoutOverrideMs) {
+    return writeByte(id, Sts3215Protocol::kRegTorqueEnable, enable ? 1U : 0U, timeoutOverrideMs);
 }
 
 bool Sts3215Bus::configureMotionProfile(uint8_t id, uint8_t accel, uint16_t goalTime, uint16_t goalSpeed) {
@@ -156,30 +160,36 @@ bool Sts3215Bus::configureMotionProfile(uint8_t id, uint8_t accel, uint16_t goal
     return writeWord(id, Sts3215Protocol::kRegGoalSpeed, goalSpeed);
 }
 
-bool Sts3215Bus::writeByte(uint8_t id, uint8_t regAddr, uint8_t value) {
+bool Sts3215Bus::writeByte(uint8_t id, uint8_t regAddr, uint8_t value, uint32_t timeoutOverrideMs) {
     const size_t txLen = Sts3215Protocol::encodeWriteByte(id, regAddr, value, txBuffer_);
     if (id == Sts3215Protocol::kBroadcastId) {
-        if (!serialPort_.isOpen() ||
-            !serialPort_.writeBytes(std::span<const uint8_t>(txBuffer_.data(), txLen))) {
+        if (!serialPort_.isOpen() || txLen == 0) {
+            return false;
+        }
+        serialPort_.flush();
+        if (!serialPort_.writeBytes(std::span<const uint8_t>(txBuffer_.data(), txLen))) {
             return false;
         }
         (void)drainEcho(txLen);
         return true;
     }
-    return sendAndReceiveStatus(id, txLen, 0, {});
+    return sendAndReceiveStatus(id, txLen, 0, {}, false, nullptr, timeoutOverrideMs);
 }
 
-bool Sts3215Bus::writeWord(uint8_t id, uint8_t regAddr, uint16_t value) {
+bool Sts3215Bus::writeWord(uint8_t id, uint8_t regAddr, uint16_t value, uint32_t timeoutOverrideMs) {
     const size_t txLen = Sts3215Protocol::encodeWriteWord(id, regAddr, value, txBuffer_);
     if (id == Sts3215Protocol::kBroadcastId) {
-        if (!serialPort_.isOpen() ||
-            !serialPort_.writeBytes(std::span<const uint8_t>(txBuffer_.data(), txLen))) {
+        if (!serialPort_.isOpen() || txLen == 0) {
+            return false;
+        }
+        serialPort_.flush();
+        if (!serialPort_.writeBytes(std::span<const uint8_t>(txBuffer_.data(), txLen))) {
             return false;
         }
         (void)drainEcho(txLen);
         return true;
     }
-    return sendAndReceiveStatus(id, txLen, 0, {});
+    return sendAndReceiveStatus(id, txLen, 0, {}, false, nullptr, timeoutOverrideMs);
 }
 
 bool Sts3215Bus::readBytes(uint8_t id, uint8_t regAddr, uint8_t length, std::span<uint8_t> outData) {
@@ -353,8 +363,8 @@ bool Sts3215Bus::syncReadFeedback(std::span<const uint8_t> servoIds,
         }
     }
 
-    // 2. Bounded sequential Read (0x02) fallback for servos that did not respond to SyncRead.
-    // Continues across timeouts when the bus is partially alive, and aborts early only if completely silent.
+    // 2. Bounded sequential Read (0x02) fallback (max 1 servo/cycle, capped at kMaxSingleReadTimeoutMs)
+    // to protect the 50 Hz RT control period when SyncRead is incomplete.
     bool allValid = true;
     size_t missingCount = 0;
     for (size_t i = 0; i < n; ++i) {
@@ -387,7 +397,8 @@ bool Sts3215Bus::syncReadFeedback(std::span<const uint8_t> servoIds,
                 Sts3215Protocol::kFeedbackBlockLength,
                 seqParams,
                 true,
-                &seqErr);
+                &seqErr,
+                kMaxSingleReadTimeoutMs);
             if (seqErr != 0U) {
                 outFeedback[i].errorFlags |= seqErr;
                 lastNonZeroErrId = servoIds[i];
@@ -450,7 +461,8 @@ bool Sts3215Bus::readServoHealth(uint8_t id, ServoHealth& outHealth) {
     const size_t txLen = Sts3215Protocol::encodeRead(
         id, Sts3215Protocol::kRegPresentVoltage, Sts3215Protocol::kHealthBlockLength, txBuffer_);
     uint8_t err = 0;
-    if (!sendAndReceiveStatus(id, txLen, Sts3215Protocol::kHealthBlockLength, params, true, &err)) {
+    if (!sendAndReceiveStatus(id, txLen, Sts3215Protocol::kHealthBlockLength, params, true, &err,
+                              kMaxSingleReadTimeoutMs)) {
         return false;
     }
 

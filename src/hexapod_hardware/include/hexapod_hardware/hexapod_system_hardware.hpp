@@ -30,6 +30,10 @@ public:
     static constexpr size_t kNumJoints = 18;
     static constexpr uint16_t kMinSafeTicks = 1024;
     static constexpr uint16_t kMaxSafeTicks = 3072;
+    static constexpr uint8_t kMaxTorqueDisableVerifyAttempts = 3;
+    static constexpr double kTorqueDisableRetryIntervalSec = 0.25;
+    static constexpr double kTorqueDisableRebroadcastIntervalSec = 0.50;
+    static constexpr double kFailedBroadcastRetryIntervalSec = 0.05;
 
     HexapodSystemHardware() noexcept = default;
     ~HexapodSystemHardware() override;
@@ -75,7 +79,10 @@ private:
     static void getJointLimits(const std::string& jointName, double& lower, double& upper) noexcept;
     void publishDiagnosticsIfDue();
     void stopDiagThread() noexcept;
-    [[nodiscard]] bool disableAllTorque();
+    void resetTorqueCutState() noexcept;
+    void serviceTorqueDisableRt();
+    void tripSafetyFault(uint8_t servoId, double voltageV, uint8_t tempC, uint8_t errMask);
+    [[nodiscard]] bool disableAllTorque(size_t confirmCount = kNumJoints);
     void releaseResources();
 
     PosixSerialPort serialPort_{};
@@ -98,6 +105,9 @@ private:
     double commandWatchdogTimeoutSec_{0.0};
     std::atomic<bool> hasReceivedCommand_{false};
     std::atomic<int64_t> lastCommandNs_{0};
+    bool watchdogHoldActive_{false};
+    std::array<double, kNumJoints> watchdogHoldPositions_{};
+    std::array<double, kNumJoints> lastValidCommands_{};
 
     std::array<ServoJointConfig, kNumJoints> jointConfigs_{};
     std::array<double, kNumJoints> lowerLimits_{};
@@ -115,6 +125,7 @@ private:
 
     // Round-robin health telemetry & safety trip state
     std::array<ServoHealth, kNumJoints> healthStates_{};
+    std::array<uint32_t, kNumJoints> servoStatusErrorCounters_{};
     std::array<uint32_t, kNumJoints> servoFaultCounters_{};
     std::array<uint32_t, kNumJoints> servoVoltageCounters_{};
     size_t telemetryIndex_{0};
@@ -123,7 +134,17 @@ private:
     std::atomic<bool> estopActive_{false};
     std::atomic<bool> estopRequested_{false};
     std::atomic<bool> resetSafetyRequested_{false};
+
+    // Broadcast-first, bounded RT torque disable state
+    bool broadcastTorqueCutSent_{false};
     bool torqueCutApplied_{false};
+    bool torqueVerifyExhausted_{false};
+    size_t torqueVerifyIndex_{0};
+    std::array<bool, kNumJoints> torqueDisableConfirmed_{};
+    std::array<uint8_t, kNumJoints> torqueDisableAttempts_{};
+    rclcpp::Time lastTorqueBroadcastTime_{0, 0, RCL_STEADY_TIME};
+    rclcpp::Time lastTorqueVerifyAttemptTime_{0, 0, RCL_STEADY_TIME};
+
     uint8_t lastFaultServoId_{0};
     double lastFaultVoltageV_{0.0};
     uint8_t lastFaultTempC_{0};
