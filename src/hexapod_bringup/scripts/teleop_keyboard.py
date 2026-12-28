@@ -12,6 +12,8 @@ from rclpy.node import Node
 from std_srvs.srv import Trigger
 
 
+CONFIRM_TIMEOUT_SEC = 5.0
+
 HELP_MSG = """
 ===================================================
       HEXAPOD TELEOP KEYBOARD (Omnidirectional)
@@ -32,7 +34,10 @@ Posture:
    1 : Stand (/hexapod/stand)
    2 : Sit   (/hexapod/sit)
 
-   Space / x : Emergency stop (0, 0, 0)
+Stop / Safety:
+   Space / x : Stop walking (Twist 0, 0, 0 on /cmd_vel)
+   k         : Hardware E-Stop (/hexapod/estop, confirm with 'y')
+   r         : Reset safety / restart (/hexapod/reset_safety, confirm with 'y')
    Ctrl-C    : Quit
 ===================================================
 """
@@ -45,6 +50,8 @@ class HexapodTeleopKeyboard(Node):
         self.cmd_pub = self.create_publisher(Twist, '/cmd_vel', 10)
         self.stand_cli = self.create_client(Trigger, '/hexapod/stand')
         self.sit_cli = self.create_client(Trigger, '/hexapod/sit')
+        self.estop_cli = self.create_client(Trigger, '/hexapod/estop')
+        self.reset_safety_cli = self.create_client(Trigger, '/hexapod/reset_safety')
 
         self.linear_speed = 0.08   # m/s
         self.angular_speed = 0.30  # rad/s
@@ -56,6 +63,7 @@ class HexapodTeleopKeyboard(Node):
         self._pending_trigger_label = None
         self._pending_trigger_time = 0.0
         self._trigger_timeout_sec = 2.0
+        self._estop_futures = set()
 
         # Publish continuously at 20 Hz while moving so the 0.5s watchdog stays active
         self.timer = self.create_timer(0.05, self.publish_cmd)
@@ -75,6 +83,7 @@ class HexapodTeleopKeyboard(Node):
         self.cmd_pub.publish(Twist())
 
     def _on_trigger_response(self, future, label):
+        self._estop_futures.discard(future)
         if future is self._pending_trigger_future:
             self._pending_trigger_future = None
             self._pending_trigger_label = None
@@ -93,8 +102,8 @@ class HexapodTeleopKeyboard(Node):
         else:
             print(f'\r[WARN] {label} rejected: {response.message}', end='\r\n', flush=True)
 
-    def call_trigger(self, client, label):
-        if self._pending_trigger_future is not None:
+    def call_trigger(self, client, label, bypass_pending=False):
+        if not bypass_pending and self._pending_trigger_future is not None:
             if not self._pending_trigger_future.done():
                 elapsed = time.monotonic() - self._pending_trigger_time
                 if elapsed < self._trigger_timeout_sec:
@@ -119,9 +128,12 @@ class HexapodTeleopKeyboard(Node):
             return
 
         future = client.call_async(Trigger.Request())
-        self._pending_trigger_future = future
-        self._pending_trigger_label = label
-        self._pending_trigger_time = time.monotonic()
+        if bypass_pending:
+            self._estop_futures.add(future)
+        else:
+            self._pending_trigger_future = future
+            self._pending_trigger_label = label
+            self._pending_trigger_time = time.monotonic()
         future.add_done_callback(
             lambda fut, srv_label=label: self._on_trigger_response(fut, srv_label)
         )
@@ -160,6 +172,29 @@ def get_key(fd, timeout=0.02):
     return key
 
 
+def _prompt_estop_confirm(node):
+    node.send_stop()
+    print(
+        f"\r[CONFIRM] Hardware E-Stop (/hexapod/estop, walking stopped): "
+        f"disables torque on all 18 servos. Press 'y' within {CONFIRM_TIMEOUT_SEC:.0f}s "
+        f"to confirm, any other key to cancel.",
+        end='\r\n',
+        flush=True,
+    )
+    return 'estop', time.monotonic() + CONFIRM_TIMEOUT_SEC
+
+
+def _prompt_reset_confirm():
+    print(
+        f"\r[CONFIRM] Reset safety / restart (/hexapod/reset_safety): "
+        f"re-enables torque at current servo positions. Press 'y' within {CONFIRM_TIMEOUT_SEC:.0f}s "
+        f"to confirm, any other key to cancel.",
+        end='\r\n',
+        flush=True,
+    )
+    return 'reset_safety', time.monotonic() + CONFIRM_TIMEOUT_SEC
+
+
 def main():
     if not sys.stdin.isatty():
         print('[ERROR] teleop_keyboard requires an interactive TTY on stdin.',
@@ -186,11 +221,54 @@ def main():
         raw_mode = True
         tty.setraw(fd)
 
+        pending_action = None
+        pending_action_deadline = 0.0
+
         while rclpy.ok():
             rclpy.spin_once(node, timeout_sec=0.0)
+
+            if pending_action is not None and time.monotonic() >= pending_action_deadline:
+                label = '/hexapod/estop' if pending_action == 'estop' else '/hexapod/reset_safety'
+                print(
+                    f'\r[INFO] Confirmation timed out; {label} cancelled.',
+                    end='\r\n',
+                    flush=True,
+                )
+                pending_action = None
+                pending_action_deadline = 0.0
+
             key = get_key(fd, timeout=0.02)
             if key is None:
                 break
+            if key == '':
+                continue
+            if key == '\x03':  # Ctrl-C
+                break
+
+            if pending_action is not None:
+                if ((pending_action == 'estop' and key in ('k', 'K')) or
+                        (pending_action == 'reset_safety' and key in ('r', 'R'))):
+                    continue
+                if key in ('y', 'Y'):
+                    action = pending_action
+                    pending_action = None
+                    pending_action_deadline = 0.0
+                    node.send_stop()
+                    if action == 'estop':
+                        node.call_trigger(node.estop_cli, '/hexapod/estop', bypass_pending=True)
+                    else:
+                        node.call_trigger(node.reset_safety_cli, '/hexapod/reset_safety')
+                else:
+                    action = pending_action
+                    label = '/hexapod/estop' if action == 'estop' else '/hexapod/reset_safety'
+                    pending_action = None
+                    pending_action_deadline = 0.0
+                    print(f'\r[INFO] {label} cancelled.', end='\r\n', flush=True)
+                    if key in (' ', 'x', 'X'):
+                        node.send_stop()
+                    elif action == 'reset_safety' and key in ('k', 'K'):
+                        pending_action, pending_action_deadline = _prompt_estop_confirm(node)
+                continue
 
             if key in ('z', 'Z', '\x1b[A'):
                 node.vx, node.vy, node.wz = node.linear_speed, 0.0, 0.0
@@ -224,8 +302,10 @@ def main():
             elif key == '2':
                 node.send_stop()
                 node.call_trigger(node.sit_cli, '/hexapod/sit')
-            elif key == '\x03':  # Ctrl-C
-                break
+            elif key in ('k', 'K'):
+                pending_action, pending_action_deadline = _prompt_estop_confirm(node)
+            elif key in ('r', 'R'):
+                pending_action, pending_action_deadline = _prompt_reset_confirm()
     finally:
         if raw_mode:
             try:

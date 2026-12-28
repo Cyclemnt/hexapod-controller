@@ -708,7 +708,46 @@ hardware_interface::return_type HexapodSystemHardware::read(
                 lastFaultVoltageV_ = health.voltageVolts;
                 lastFaultTempC_ = health.temperatureCelsius;
                 lastFaultErrMask_ = health.hardwareErrorFlags;
-                safetyTripped_.store(true, std::memory_order_release);
+
+                const bool estop = estopActive_.load(std::memory_order_acquire);
+                const bool alreadyTripped = safetyTripped_.exchange(true, std::memory_order_acq_rel);
+                if (!alreadyTripped) {
+                    RCLCPP_ERROR(
+                        logger_,
+                        "SAFETY FAULT TRIPPED (%s): servo ID %u "
+                        "(V=%.2fV [min %.2fV], T=%uC [max %uC], err=0x%02X).",
+                        shutdownOnFault_ ? "shutdown_on_fault=true, torque will be disabled"
+                                         : "shutdown_on_fault=false, torque kept enabled",
+                        static_cast<unsigned int>(lastFaultServoId_),
+                        lastFaultVoltageV_,
+                        minVoltageV_,
+                        static_cast<unsigned int>(lastFaultTempC_),
+                        static_cast<unsigned int>(maxTemperatureC_),
+                        static_cast<unsigned int>(lastFaultErrMask_));
+                } else if (estop) {
+                    RCLCPP_ERROR_THROTTLE(
+                        logger_, *steadyClock_, 5000,
+                        "Hardware fault detected while E-Stop is active (torque disabled): "
+                        "servo ID %u (V=%.2fV [min %.2fV], T=%uC [max %uC], err=0x%02X).",
+                        static_cast<unsigned int>(lastFaultServoId_),
+                        lastFaultVoltageV_,
+                        minVoltageV_,
+                        static_cast<unsigned int>(lastFaultTempC_),
+                        static_cast<unsigned int>(maxTemperatureC_),
+                        static_cast<unsigned int>(lastFaultErrMask_));
+                } else if (!shutdownOnFault_) {
+                    RCLCPP_ERROR_THROTTLE(
+                        logger_, *steadyClock_, 5000,
+                        "SAFETY FAULT still active (shutdown_on_fault=false, torque kept enabled): "
+                        "servo ID %u (V=%.2fV [min %.2fV], T=%uC [max %uC], err=0x%02X). "
+                        "Call /hexapod/reset_safety to clear.",
+                        static_cast<unsigned int>(lastFaultServoId_),
+                        lastFaultVoltageV_,
+                        minVoltageV_,
+                        static_cast<unsigned int>(lastFaultTempC_),
+                        static_cast<unsigned int>(maxTemperatureC_),
+                        static_cast<unsigned int>(lastFaultErrMask_));
+                }
             }
         } else if (bus_->getLastErrorFlags() != 0U) {
             RCLCPP_WARN_THROTTLE(
@@ -813,16 +852,26 @@ hardware_interface::return_type HexapodSystemHardware::write(
         }
     }
 
-    if (estopActive_.load(std::memory_order_acquire) ||
-        (safetyTripped_.load(std::memory_order_acquire) && shutdownOnFault_)) {
+    const bool estop = estopActive_.load(std::memory_order_acquire);
+    if (estop || (safetyTripped_.load(std::memory_order_acquire) && shutdownOnFault_)) {
         if (!torqueCutApplied_) {
             torqueCutApplied_ = disableAllTorque();
         }
-        RCLCPP_ERROR_THROTTLE(
-            logger_, *steadyClock_, 2000,
-            "SAFETY/ESTOP TRIPPED (servo ID %u, voltage=%.1fV, temp=%uC, err=0x%02X): %s",
-            lastFaultServoId_, lastFaultVoltageV_, lastFaultTempC_, lastFaultErrMask_,
-            torqueCutApplied_ ? "torque disabled!" : "torque disable pending (retrying)!");
+        if (estop) {
+            RCLCPP_ERROR_THROTTLE(
+                logger_, *steadyClock_, 2000,
+                "E-STOP / TORQUE LOCKOUT ACTIVE: %s",
+                torqueCutApplied_ ? "torque disabled!" : "torque disable pending (retrying)!");
+        } else {
+            RCLCPP_ERROR_THROTTLE(
+                logger_, *steadyClock_, 2000,
+                "SAFETY TRIPPED (servo ID %u, voltage=%.2fV, temp=%uC, err=0x%02X): %s",
+                static_cast<unsigned int>(lastFaultServoId_),
+                lastFaultVoltageV_,
+                static_cast<unsigned int>(lastFaultTempC_),
+                static_cast<unsigned int>(lastFaultErrMask_),
+                torqueCutApplied_ ? "torque disabled!" : "torque disable pending (retrying)!");
+        }
         return hardware_interface::return_type::OK;
     }
 
