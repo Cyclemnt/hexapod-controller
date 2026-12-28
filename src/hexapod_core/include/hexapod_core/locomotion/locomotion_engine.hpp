@@ -42,11 +42,15 @@ struct LocomotionEngineConfig {
 class LocomotionEngine {
 public:
     static constexpr size_t kNumLegs = 6;
+    static constexpr double kPostureMatchToleranceM = 0.005;  // 5 mm per-foot 3D tolerance
 
     explicit LocomotionEngine(const LocomotionEngineConfig& config = LocomotionEngineConfig{}) noexcept;
 
     // Control cycle update step (dt in seconds)
     void update(double dt) noexcept;
+
+    // One-time startup synchronization from measured FK (or commanded target when feedback is invalid)
+    void initializePostureFromFeedback(bool autoStand) noexcept;
 
     // State machine commands
     void requestStanding() noexcept;
@@ -63,6 +67,7 @@ public:
     [[nodiscard]] bool isSitting() const noexcept { return state_ == LocomotionState::kSitting; }
     [[nodiscard]] bool isStanding() const noexcept { return state_ == LocomotionState::kStanding; }
     [[nodiscard]] bool isLocomoting() const noexcept { return state_ == LocomotionState::kLocomotion; }
+    [[nodiscard]] bool isTransitioning() const noexcept { return isTransitioning_; }
 
     [[nodiscard]] const LegLocomotionController& getLegController(size_t legIndex) const noexcept;
     [[nodiscard]] LegLocomotionController& getLegController(size_t legIndex) noexcept;
@@ -83,6 +88,14 @@ public:
 private:
     void computeNominalFeet() noexcept;
     void resetFeetToNominal() noexcept;
+    [[nodiscard]] Point3D getSittingFootInBody(size_t legIndex) const noexcept;
+    [[nodiscard]] std::array<Point3D, kNumLegs> captureCurrentFeetInBody() const noexcept;
+    [[nodiscard]] bool areFeetClose(const std::array<Point3D, kNumLegs>& a,
+                                    const std::array<Point3D, kNumLegs>& b,
+                                    double toleranceM) const noexcept;
+    void beginPostureTransition(bool toStanding, bool skipIfClose) noexcept;
+    void updateTransition(double dt) noexcept;
+
     [[nodiscard]] double computeDefaultMaxApexZ() const noexcept;
     [[nodiscard]] bool isVelocityCommandZero() const noexcept;
     void resetTerrainFilter() noexcept;
@@ -105,7 +118,9 @@ private:
     LocomotionState state_{LocomotionState::kSitting};
     double transitionProgress_{0.0};
     bool isTransitioning_{false};
-    bool transitionToStanding_{true};
+    bool transitionToStanding_{false};
+    std::array<Point3D, kNumLegs> transitionStartFeet_{};
+    std::array<Point3D, kNumLegs> transitionTargetFeet_{};
 
     Point3D cmdLinearVel_{0.0, 0.0, 0.0};
     Point3D cmdAngularVel_{0.0, 0.0, 0.0};
@@ -124,7 +139,7 @@ private:
     double filteredTerrainPitch_{0.0};
     double filteredComShiftX_{0.0};
     double filteredComShiftY_{0.0};
-    bool hasJointFeedback_{true};
+    bool hasJointFeedback_{false};
     bool lastTargetsSaturated_{false};
 };
 

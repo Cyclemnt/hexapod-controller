@@ -28,7 +28,7 @@ LocomotionEngine::LocomotionEngine(const LocomotionEngineConfig& config) noexcep
         .minAngleRad = -HexapodGeometry::kTibiaLimitRad,
         .maxAngleRad = HexapodGeometry::kTibiaLimitRad,
     };
-    
+
     if (!std::isfinite(config_.legConfig.swingConfig.maxApexZ)) {
         config_.legConfig.swingConfig.maxApexZ = computeDefaultMaxApexZ();
     }
@@ -49,6 +49,7 @@ LocomotionEngine::LocomotionEngine(const LocomotionEngineConfig& config) noexcep
     isTransitioning_ = false;
     transitionToStanding_ = false;
     transitionProgress_ = 0.0;
+    hasJointFeedback_ = false;
     computeNominalFeet();
     resetFeetToNominal();
 }
@@ -59,6 +60,41 @@ void LocomotionEngine::computeNominalFeet() noexcept {
         const Point3D nominalLegFrame{config_.stanceRadius, 0.0, config_.targetStandingHeight - mountZ};
         nominalFeetInBody_[i] = legs_[i].getMounting().getTransform().transformPoint(nominalLegFrame);
     }
+}
+
+Point3D LocomotionEngine::getSittingFootInBody(size_t legIndex) const noexcept {
+    if (legIndex >= kNumLegs) {
+        return Point3D{};
+    }
+    Point3D foot = nominalFeetInBody_[legIndex];
+    foot.z += (config_.sittingHeight - config_.targetStandingHeight);
+    return foot;
+}
+
+std::array<Point3D, LocomotionEngine::kNumLegs> LocomotionEngine::captureCurrentFeetInBody() const noexcept {
+    std::array<Point3D, kNumLegs> feet{};
+    for (size_t i = 0; i < kNumLegs; ++i) {
+        feet[i] = hasJointFeedback_
+                      ? legs_[i].getCurrentFootInBodyFrame()
+                      : legs_[i].getTargetFootInBodyFrame();
+    }
+    return feet;
+}
+
+bool LocomotionEngine::areFeetClose(const std::array<Point3D, kNumLegs>& a,
+                                    const std::array<Point3D, kNumLegs>& b,
+                                    double toleranceM) const noexcept {
+    const double tol = std::max(0.0, toleranceM);
+    const double tolSq = tol * tol;
+    for (size_t i = 0; i < kNumLegs; ++i) {
+        const double dx = a[i].x - b[i].x;
+        const double dy = a[i].y - b[i].y;
+        const double dz = a[i].z - b[i].z;
+        if ((dx * dx + dy * dy + dz * dz) > tolSq) {
+            return false;
+        }
+    }
+    return true;
 }
 
 double LocomotionEngine::computeDefaultMaxApexZ() const noexcept {
@@ -74,15 +110,89 @@ double LocomotionEngine::computeDefaultMaxApexZ() const noexcept {
 }
 
 void LocomotionEngine::resetFeetToNominal() noexcept {
+    isTransitioning_ = false;
+    transitionToStanding_ = false;
+    transitionProgress_ = 0.0;
     for (size_t i = 0; i < kNumLegs; ++i) {
-        Point3D initialPos = nominalFeetInBody_[i];
-        if (state_ == LocomotionState::kSitting) {
-            initialPos.z += (config_.sittingHeight - config_.targetStandingHeight);
-        }
+        const Point3D initialPos = (state_ == LocomotionState::kSitting)
+                                       ? getSittingFootInBody(i)
+                                       : nominalFeetInBody_[i];
+        transitionStartFeet_[i] = initialPos;
+        transitionTargetFeet_[i] = initialPos;
         lastGroundFeetNominal_[i] = initialPos;
         legControllers_[i].forceStance(initialPos);
         legs_[i].setTargetInBodyFrame(initialPos);
     }
+}
+
+void LocomotionEngine::beginPostureTransition(bool toStanding, bool skipIfClose) noexcept {
+    const auto startFeet = captureCurrentFeetInBody();
+    std::array<Point3D, kNumLegs> targetFeet{};
+    for (size_t i = 0; i < kNumLegs; ++i) {
+        targetFeet[i] = toStanding ? nominalFeetInBody_[i] : getSittingFootInBody(i);
+    }
+
+    userBodyPose_ = BodyPoseCommand{};
+    smoothedUserBodyPose_ = BodyPoseCommand{};
+    previousEffPose_ = BodyPoseCommand{};
+    resetTerrainFilter();
+    stopCenteringSteps_.fill(0);
+    idleTimer_ = 0.0;
+
+    state_ = toStanding ? LocomotionState::kStanding : LocomotionState::kSitting;
+    transitionStartFeet_ = startFeet;
+    transitionTargetFeet_ = targetFeet;
+
+    if (skipIfClose && areFeetClose(startFeet, targetFeet, kPostureMatchToleranceM)) {
+        transitionProgress_ = 1.0;
+        isTransitioning_ = false;
+        transitionToStanding_ = false;
+        for (size_t i = 0; i < kNumLegs; ++i) {
+            lastGroundFeetNominal_[i] = targetFeet[i];
+            legControllers_[i].forceStance(targetFeet[i]);
+        }
+        applyLegTargets(targetFeet);
+        return;
+    }
+
+    transitionProgress_ = 0.0;
+    isTransitioning_ = true;
+    transitionToStanding_ = toStanding;
+
+    // Immediately align leg targets with the captured start posture to prevent any jump before update(dt).
+    for (size_t i = 0; i < kNumLegs; ++i) {
+        lastGroundFeetNominal_[i] = startFeet[i];
+        legControllers_[i].forceStance(startFeet[i]);
+    }
+    auto initialTargets = startFeet;
+    applyLegTargets(initialTargets);
+}
+
+void LocomotionEngine::updateTransition(double dt) noexcept {
+    const double clampedDt = std::max(0.0, dt);
+    transitionProgress_ += clampedDt / std::max(1e-4, config_.standingTransitionTimeSec);
+    if (transitionProgress_ >= 1.0) {
+        transitionProgress_ = 1.0;
+        isTransitioning_ = false;
+        transitionToStanding_ = false;
+    }
+
+    const double s = 0.5 * (1.0 - std::cos(std::numbers::pi * transitionProgress_));
+    std::array<Point3D, kNumLegs> targets{};
+    for (size_t i = 0; i < kNumLegs; ++i) {
+        const Point3D& start = transitionStartFeet_[i];
+        const Point3D& target = transitionTargetFeet_[i];
+        const Point3D footPos{
+            start.x + s * (target.x - start.x),
+            start.y + s * (target.y - start.y),
+            start.z + s * (target.z - start.z)
+        };
+        targets[i] = footPos;
+        lastGroundFeetNominal_[i] = footPos;
+        legControllers_[i].forceStance(footPos);
+    }
+
+    applyLegTargets(targets);
 }
 
 bool LocomotionEngine::isVelocityCommandZero() const noexcept {
@@ -215,7 +325,6 @@ BodyPoseCommand LocomotionEngine::updateTerrainAndPose(double dt) noexcept {
 
     previousEffPose_ = effPose;
     return effPose;
-
 }
 
 void LocomotionEngine::enforceFootSeparation(std::array<Point3D, kNumLegs>& targetsBody) const noexcept {
@@ -350,28 +459,26 @@ void LocomotionEngine::setConfig(const LocomotionEngineConfig& config) noexcept 
     }
 }
 
+void LocomotionEngine::initializePostureFromFeedback(bool autoStand) noexcept {
+    beginPostureTransition(autoStand, true);
+}
+
 void LocomotionEngine::requestStanding() noexcept {
-    // Ignore request if currently locomoting; the robot must first return to standing
-    if (state_ == LocomotionState::kStanding || state_ == LocomotionState::kLocomotion) {
+    // Ignore request if a transition is active, already standing, or locomoting
+    if (isTransitioning_ || state_ == LocomotionState::kStanding ||
+        state_ == LocomotionState::kLocomotion) {
         return;
     }
-    state_ = LocomotionState::kStanding;
-    transitionProgress_ = 0.0;
-    isTransitioning_ = true;
-    transitionToStanding_ = true;
+    beginPostureTransition(true, true);
 }
 
 void LocomotionEngine::requestSitting() noexcept {
-    // Ignore request if currently locomoting; the robot must first return to standing
-    if (state_ == LocomotionState::kSitting || state_ == LocomotionState::kLocomotion) {
+    // Ignore request if a transition is active, already sitting, or locomoting
+    if (isTransitioning_ || state_ == LocomotionState::kSitting ||
+        state_ == LocomotionState::kLocomotion) {
         return;
     }
-    state_ = LocomotionState::kSitting;
-    transitionProgress_ = 0.0;
-    isTransitioning_ = true;
-    transitionToStanding_ = false;
-    previousEffPose_ = BodyPoseCommand{};
-    resetTerrainFilter();
+    beginPostureTransition(false, true);
 }
 
 void LocomotionEngine::setVelocityCommand(const Point3D& linearVel, const Point3D& angularVel) noexcept {
@@ -408,43 +515,22 @@ void LocomotionEngine::update(double dt) noexcept {
 }
 
 void LocomotionEngine::updateSitting(double dt) noexcept {
-    double s = 1.0;
     if (isTransitioning_ && !transitionToStanding_) {
-        transitionProgress_ += dt / std::max(1e-4, config_.standingTransitionTimeSec);
-        if (transitionProgress_ >= 1.0) {
-            transitionProgress_ = 1.0;
-            isTransitioning_ = false;
-        }
-        s = 0.5 * (1.0 - std::cos(std::numbers::pi * transitionProgress_));
+        updateTransition(dt);
+        return;
     }
 
-    const double dz = config_.sittingHeight - config_.targetStandingHeight;
+    std::array<Point3D, kNumLegs> targets{};
     for (size_t i = 0; i < kNumLegs; ++i) {
-        Point3D footPos = nominalFeetInBody_[i];
-        footPos.z += s * dz;
-        legControllers_[i].forceStance(footPos);
-        legs_[i].setTargetInBodyFrame(footPos);
+        targets[i] = getSittingFootInBody(i);
+        legControllers_[i].forceStance(targets[i]);
     }
+    applyLegTargets(targets);
 }
 
 void LocomotionEngine::updateStanding(double dt) noexcept {
     if (isTransitioning_ && transitionToStanding_) {
-        transitionProgress_ += dt / std::max(1e-4, config_.standingTransitionTimeSec);
-        if (transitionProgress_ >= 1.0) {
-            transitionProgress_ = 1.0;
-            isTransitioning_ = false;
-        }
-
-        const double s = 0.5 * (1.0 - std::cos(std::numbers::pi * transitionProgress_));
-        const double dz = config_.sittingHeight - config_.targetStandingHeight;
-
-        for (size_t i = 0; i < kNumLegs; ++i) {
-            Point3D footPos = nominalFeetInBody_[i];
-            footPos.z += (1.0 - s) * dz;
-            lastGroundFeetNominal_[i] = footPos;
-            legControllers_[i].forceStance(footPos);
-            legs_[i].setTargetInBodyFrame(footPos);
-        }
+        updateTransition(dt);
         return;
     }
 

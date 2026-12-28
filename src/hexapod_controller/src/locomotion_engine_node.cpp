@@ -46,10 +46,11 @@ LocomotionEngineNode::LocomotionEngineNode(const rclcpp::NodeOptions& options)
                                   : 0.0;
     RCLCPP_INFO(get_logger(),
                 "LocomotionEngineNode initialized successfully at %.1f Hz "
-                "(gait: %s, cycle: %.2fs, duty: %.2f, stance: %.2fs, swing: %.2fs, overlap: %.2fs/transfer).",
+                "(gait: %s, cycle: %.2fs, duty: %.2f, stance: %.2fs, swing: %.2fs, overlap: %.2fs/transfer, "
+                "auto_stand: %s, waiting for /joint_states).",
                 controlRateHz_, gaitType_.c_str(), scheduler.getCyclePeriod(),
                 scheduler.getDutyFactor(), scheduler.getStanceDuration(),
-                scheduler.getSwingDuration(), overlapSec);
+                scheduler.getSwingDuration(), overlapSec, autoStand_ ? "true" : "false");
 }
 
 void LocomotionEngineNode::initParameters() {
@@ -169,12 +170,9 @@ void LocomotionEngineNode::initEngine() {
     config.terrainConfig.maxComShiftMeters = maxComShiftM_;
 
     engine_ = std::make_unique<core::LocomotionEngine>(config);
-
-    if (autoStand_) {
-        engine_->requestStanding();
-    } else {
-        engine_->requestSitting();
-    }
+    engine_->setJointFeedbackValid(false);
+    startupPosturePending_ = true;
+    firstCommandPublished_ = false;
 }
 
 void LocomotionEngineNode::initInterfaces() {
@@ -232,12 +230,41 @@ void LocomotionEngineNode::timerCallback() {
         odometry_.reset();
     }
 
+    const bool hasAllJoints = (seenJointMask_ == kAllJointsMask);
+    engine_->setJointFeedbackValid(hasAllJoints);
+
+    // Do not advance transitions or publish commands until all 18 joint positions are received.
+    if (!hasAllJoints) {
+        RCLCPP_WARN_THROTTLE(
+            get_logger(), *get_clock(), 5000,
+            "Waiting for all 18 joint positions on '%s' (seen_mask=0x%05X/0x%05X); holding command output.",
+            jointStatesTopic_.c_str(),
+            static_cast<unsigned int>(seenJointMask_),
+            static_cast<unsigned int>(kAllJointsMask));
+        return;
+    }
+
+    // One-time startup posture initialization from actual measured FK.
+    if (startupPosturePending_) {
+        engine_->initializePostureFromFeedback(autoStand_);
+        startupPosturePending_ = false;
+        odometry_.reset();
+        RCLCPP_INFO(
+            get_logger(),
+            "All 18 joint positions received; posture initialized (auto_stand=%s, state=%s, transitioning=%s).",
+            autoStand_ ? "true" : "false",
+            engine_->isStanding() ? "standing" : "sitting",
+            engine_->isTransitioning() ? "true" : "false");
+    }
+
+    const bool isFirstCommand = !firstCommandPublished_;
+
     // Update and publish odometry BEFORE engine_->update() so leg stance flags
     // match the interval that just elapsed.
-    if (hasPrevCall && rawDt > 0.0) {
-        updateAndPublishOdometry(currentTime, rawDt);
-    } else if (!hasPrevCall) {
+    if (isFirstCommand || !hasPrevCall) {
         updateAndPublishOdometry(currentTime, 0.0);
+    } else if (rawDt > 0.0) {
+        updateAndPublishOdometry(currentTime, rawDt);
     }
 
     // Safety watchdog: reset velocity commands if cmd_vel stream timed out
@@ -249,10 +276,8 @@ void LocomotionEngineNode::timerCallback() {
         }
     }
 
-    engine_->setJointFeedbackValid(seenJointMask_ == kAllJointsMask);
-
-    // Advance engine update by dt (clamped to realistic bounds to protect kinematics from lag)
-    const double clampedDt = std::clamp(rawDt, 0.001, 0.100);
+    // Advance engine update by dt (0.0 on the first published tick so the initial command matches measured FK).
+    const double clampedDt = isFirstCommand ? 0.0 : std::clamp(rawDt, 0.001, 0.100);
     engine_->update(clampedDt);
 
     // Collect kinematic target angles for all 6 legs
@@ -267,6 +292,7 @@ void LocomotionEngineNode::timerCallback() {
     std_msgs::msg::Float64MultiArray commandMsg;
     commandMsg.data = urdfCommandValues;
     commandPublisher_->publish(commandMsg);
+    firstCommandPublished_ = true;
 }
 
 void LocomotionEngineNode::updateAndPublishOdometry(const rclcpp::Time& stamp, double dt) {
@@ -343,7 +369,6 @@ void LocomotionEngineNode::updateAndPublishOdometry(const rclcpp::Time& stamp, d
         tfBroadcaster_->sendTransform(tfMsg);
     }
 }
-
 
 void LocomotionEngineNode::cmdVelCallback(const geometry_msgs::msg::Twist::SharedPtr msg) {
     if (!std::isfinite(msg->linear.x) || !std::isfinite(msg->linear.y) || !std::isfinite(msg->angular.z)) {
@@ -482,31 +507,97 @@ void LocomotionEngineNode::bodyPoseCallback(const geometry_msgs::msg::Pose::Shar
 void LocomotionEngineNode::handleStandService(
     const std::shared_ptr<std_srvs::srv::Trigger::Request> /*request*/,
     std::shared_ptr<std_srvs::srv::Trigger::Response> response) {
+    if (seenJointMask_ != kAllJointsMask) {
+        response->success = false;
+        response->message = "Waiting for complete /joint_states feedback (all 18 joints).";
+        RCLCPP_WARN(get_logger(),
+                    "Service /hexapod/stand rejected: joint feedback incomplete (seen_mask=0x%05X/0x%05X).",
+                    static_cast<unsigned int>(seenJointMask_),
+                    static_cast<unsigned int>(kAllJointsMask));
+        return;
+    }
     if (engine_->isLocomoting()) {
         response->success = false;
         response->message = "Robot is already locomoting. Stop the robot first.";
         RCLCPP_WARN(get_logger(), "Service /hexapod/stand rejected: robot is locomoting.");
         return;
     }
-    engine_->requestStanding();
-    response->success = true;
-    response->message = "Standing transition requested.";
-    RCLCPP_INFO(get_logger(), "Service /hexapod/stand called: standing transition requested.");
+    if (engine_->isTransitioning()) {
+        response->success = false;
+        response->message = "A posture transition is already in progress.";
+        RCLCPP_WARN(get_logger(), "Service /hexapod/stand rejected: transition already in progress.");
+        return;
+    }
+    engine_->setJointFeedbackValid(true);
+    if (startupPosturePending_) {
+        startupPosturePending_ = false;
+        odometry_.reset();
+        engine_->initializePostureFromFeedback(true);
+    } else if (engine_->isStanding()) {
+        response->success = false;
+        response->message = "Robot is already standing.";
+        RCLCPP_WARN(get_logger(), "Service /hexapod/stand rejected: robot is already standing.");
+        return;
+    } else {
+        engine_->requestStanding();
+    }
+    if (engine_->isTransitioning()) {
+        response->success = true;
+        response->message = "Standing transition requested.";
+        RCLCPP_INFO(get_logger(), "Service /hexapod/stand called: standing transition requested.");
+    } else {
+        response->success = true;
+        response->message = "Standing posture reached (already within tolerance).";
+        RCLCPP_INFO(get_logger(), "Service /hexapod/stand called: standing posture reached (already within tolerance).");
+    }
 }
 
 void LocomotionEngineNode::handleSitService(
     const std::shared_ptr<std_srvs::srv::Trigger::Request> /*request*/,
     std::shared_ptr<std_srvs::srv::Trigger::Response> response) {
+    if (seenJointMask_ != kAllJointsMask) {
+        response->success = false;
+        response->message = "Waiting for complete /joint_states feedback (all 18 joints).";
+        RCLCPP_WARN(get_logger(),
+                    "Service /hexapod/sit rejected: joint feedback incomplete (seen_mask=0x%05X/0x%05X).",
+                    static_cast<unsigned int>(seenJointMask_),
+                    static_cast<unsigned int>(kAllJointsMask));
+        return;
+    }
     if (engine_->isLocomoting()) {
         response->success = false;
         response->message = "Cannot sit down while locomoting. Stop the robot first.";
         RCLCPP_WARN(get_logger(), "Service /hexapod/sit rejected: robot is locomoting.");
         return;
     }
-    engine_->requestSitting();
-    response->success = true;
-    response->message = "Sitting transition requested.";
-    RCLCPP_INFO(get_logger(), "Service /hexapod/sit called: sitting transition requested.");
+    if (engine_->isTransitioning()) {
+        response->success = false;
+        response->message = "A posture transition is already in progress.";
+        RCLCPP_WARN(get_logger(), "Service /hexapod/sit rejected: transition already in progress.");
+        return;
+    }
+    engine_->setJointFeedbackValid(true);
+    if (startupPosturePending_) {
+        startupPosturePending_ = false;
+        odometry_.reset();
+        engine_->initializePostureFromFeedback(false);
+    } else if (engine_->isSitting()) {
+        response->success = false;
+        response->message = "Robot is already sitting.";
+        RCLCPP_WARN(get_logger(), "Service /hexapod/sit rejected: robot is already sitting.");
+        return;
+    } else {
+        engine_->requestSitting();
+    }
+    if (engine_->isTransitioning()) {
+        response->success = true;
+        response->message = "Sitting transition requested.";
+        RCLCPP_INFO(get_logger(), "Service /hexapod/sit called: sitting transition requested.");
+    } else {
+        response->success = true;
+        response->message = "Sitting posture reached (already within tolerance).";
+        RCLCPP_INFO(get_logger(), "Service /hexapod/sit called: sitting posture reached (already within tolerance).");
+    }
 }
 
 }  // namespace hexapod::controller

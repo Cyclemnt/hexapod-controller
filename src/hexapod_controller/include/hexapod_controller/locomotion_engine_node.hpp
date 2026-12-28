@@ -1,9 +1,9 @@
 #ifndef HEXAPOD_CONTROLLER_LOCOMOTION_ENGINE_NODE_HPP_
 #define HEXAPOD_CONTROLLER_LOCOMOTION_ENGINE_NODE_HPP_
 
+#include <cstdint>
 #include <memory>
 #include <string>
-#include <cstdint>
 
 #include "geometry_msgs/msg/pose.hpp"
 #include "geometry_msgs/msg/twist.hpp"
@@ -31,7 +31,7 @@ private:
     void initParameters();
     void initEngine();
     void initInterfaces();
- 
+
     void timerCallback();
     void updateAndPublishOdometry(const rclcpp::Time& stamp, double dt);
     void cmdVelCallback(const geometry_msgs::msg::Twist::SharedPtr msg);
@@ -108,6 +108,8 @@ private:
     UrdfJointMapper jointMapper_{};
     SimpleOdometry odometry_{};
     uint32_t seenJointMask_{0};
+    bool startupPosturePending_{true};
+    bool firstCommandPublished_{false};
     double latestImuRoll_{0.0};
     double latestImuPitch_{0.0};
     bool hasImu_{false};

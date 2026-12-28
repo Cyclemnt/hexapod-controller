@@ -3,6 +3,7 @@ import os
 import select
 import sys
 import termios
+import time
 import tty
 
 from geometry_msgs.msg import Twist
@@ -51,6 +52,11 @@ class HexapodTeleopKeyboard(Node):
         self.vy = 0.0
         self.wz = 0.0
 
+        self._pending_trigger_future = None
+        self._pending_trigger_label = None
+        self._pending_trigger_time = 0.0
+        self._trigger_timeout_sec = 2.0
+
         # Publish continuously at 20 Hz while moving so the 0.5s watchdog stays active
         self.timer = self.create_timer(0.05, self.publish_cmd)
 
@@ -69,6 +75,11 @@ class HexapodTeleopKeyboard(Node):
         self.cmd_pub.publish(Twist())
 
     def _on_trigger_response(self, future, label):
+        if future is self._pending_trigger_future:
+            self._pending_trigger_future = None
+            self._pending_trigger_label = None
+            self._pending_trigger_time = 0.0
+
         try:
             response = future.result()
         except Exception as exc:
@@ -83,10 +94,34 @@ class HexapodTeleopKeyboard(Node):
             print(f'\r[WARN] {label} rejected: {response.message}', end='\r\n', flush=True)
 
     def call_trigger(self, client, label):
+        if self._pending_trigger_future is not None:
+            if not self._pending_trigger_future.done():
+                elapsed = time.monotonic() - self._pending_trigger_time
+                if elapsed < self._trigger_timeout_sec:
+                    print(
+                        f'\r[WARN] Request {self._pending_trigger_label} still in flight; ignoring {label}.',
+                        end='\r\n',
+                        flush=True,
+                    )
+                    return
+                print(
+                    f'\r[WARN] Previous request {self._pending_trigger_label} timed out after '
+                    f'{self._trigger_timeout_sec:.1f}s; clearing pending state.',
+                    end='\r\n',
+                    flush=True,
+                )
+            self._pending_trigger_future = None
+            self._pending_trigger_label = None
+            self._pending_trigger_time = 0.0
+
         if not client.wait_for_service(timeout_sec=0.5):
             print(f'\r[WARN] Service {label} unavailable.', end='\r\n', flush=True)
             return
+
         future = client.call_async(Trigger.Request())
+        self._pending_trigger_future = future
+        self._pending_trigger_label = label
+        self._pending_trigger_time = time.monotonic()
         future.add_done_callback(
             lambda fut, srv_label=label: self._on_trigger_response(fut, srv_label)
         )
