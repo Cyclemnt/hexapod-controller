@@ -62,22 +62,7 @@ Visualization Manager:
         Expand Link Details: false
         Expand Tree: false
         Link Tree Style: Links in Alphabetic Order
-        back_motor_left_2:
-          Alpha: 1
-          Show Axes: false
-          Show Trail: false
-          Value: true
-        back_motor_right_2:
-          Alpha: 1
-          Show Axes: false
-          Show Trail: false
-          Value: true
-        back_wheel_left_2:
-          Alpha: 1
-          Show Axes: false
-          Show Trail: false
-          Value: true
-        back_wheel_right_2:
+        base_footprint:
           Alpha: 1
           Show Axes: false
           Show Trail: false
@@ -87,22 +72,122 @@ Visualization Manager:
           Show Axes: false
           Show Trail: false
           Value: true
-        front_motor_left_2:
+        leg_0_coxa:
           Alpha: 1
           Show Axes: false
           Show Trail: false
           Value: true
-        front_motor_right_2:
+        leg_0_femur:
           Alpha: 1
           Show Axes: false
           Show Trail: false
           Value: true
-        front_wheel_left_2:
+        leg_0_foot:
           Alpha: 1
           Show Axes: false
           Show Trail: false
           Value: true
-        front_wheel_right_2:
+        leg_0_tibia:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        leg_1_coxa:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        leg_1_femur:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        leg_1_foot:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        leg_1_tibia:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        leg_2_coxa:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        leg_2_femur:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        leg_2_foot:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        leg_2_tibia:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        leg_3_coxa:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        leg_3_femur:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        leg_3_foot:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        leg_3_tibia:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        leg_4_coxa:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        leg_4_femur:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        leg_4_foot:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        leg_4_tibia:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        leg_5_coxa:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        leg_5_femur:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        leg_5_foot:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        leg_5_tibia:
           Alpha: 1
           Show Axes: false
           Show Trail: false
@@ -117,23 +202,57 @@ Visualization Manager:
       Frame Timeout: 15
       Frames:
         All Enabled: true
-        back_motor_left_2:
-          Value: true
-        back_motor_right_2:
-          Value: true
-        back_wheel_left_2:
-          Value: true
-        back_wheel_right_2:
+        base_footprint:
           Value: true
         base_link:
           Value: true
-        front_motor_left_2:
+        leg_0_coxa:
           Value: true
-        front_motor_right_2:
+        leg_0_femur:
           Value: true
-        front_wheel_left_2:
+        leg_0_foot:
           Value: true
-        front_wheel_right_2:
+        leg_0_tibia:
+          Value: true
+        leg_1_coxa:
+          Value: true
+        leg_1_femur:
+          Value: true
+        leg_1_foot:
+          Value: true
+        leg_1_tibia:
+          Value: true
+        leg_2_coxa:
+          Value: true
+        leg_2_femur:
+          Value: true
+        leg_2_foot:
+          Value: true
+        leg_2_tibia:
+          Value: true
+        leg_3_coxa:
+          Value: true
+        leg_3_femur:
+          Value: true
+        leg_3_foot:
+          Value: true
+        leg_3_tibia:
+          Value: true
+        leg_4_coxa:
+          Value: true
+        leg_4_femur:
+          Value: true
+        leg_4_foot:
+          Value: true
+        leg_4_tibia:
+          Value: true
+        leg_5_coxa:
+          Value: true
+        leg_5_femur:
+          Value: true
+        leg_5_foot:
+          Value: true
+        leg_5_tibia:
           Value: true
       Marker Scale: 0.5
       Name: TF
@@ -141,19 +260,38 @@ Visualization Manager:
       Show Axes: true
       Show Names: false
       Tree:
-        base_link:
-          back_motor_right_2:
-            back_wheel_right_2:
-              {}
-          back_wheel_left_2:
-            back_motor_left_2:
-              {}
-          front_motor_left_2:
-            front_wheel_left_2:
-              {}
-          front_motor_right_2:
-            front_wheel_right_2:
-              {}
+        base_footprint:
+          base_link:
+            leg_0_coxa:
+              leg_0_femur:
+                leg_0_tibia:
+                  leg_0_foot:
+                    {}
+            leg_1_coxa:
+              leg_1_femur:
+                leg_1_tibia:
+                  leg_1_foot:
+                    {}
+            leg_2_coxa:
+              leg_2_femur:
+                leg_2_tibia:
+                  leg_2_foot:
+                    {}
+            leg_3_coxa:
+              leg_3_femur:
+                leg_3_tibia:
+                  leg_3_foot:
+                    {}
+            leg_4_coxa:
+              leg_4_femur:
+                leg_4_tibia:
+                  leg_4_foot:
+                    {}
+            leg_5_coxa:
+              leg_5_femur:
+                leg_5_tibia:
+                  leg_5_foot:
+                    {}
       Update Interval: 0
       Value: true
   Enabled: true

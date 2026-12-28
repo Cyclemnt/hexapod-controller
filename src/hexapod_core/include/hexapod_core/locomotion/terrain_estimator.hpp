@@ -2,7 +2,6 @@
 #define HEXAPOD_CORE_LOCOMOTION_TERRAIN_ESTIMATOR_HPP_
 
 #include <span>
-#include <vector>
 
 #include "hexapod_core/locomotion/body_pose_command.hpp"
 #include "hexapod_core/math/point_3d.hpp"

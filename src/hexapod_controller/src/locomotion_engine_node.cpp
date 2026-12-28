@@ -6,6 +6,8 @@
 #include <cmath>
 #include <numbers>
 
+#include "geometry_msgs/msg/transform_stamped.hpp"
+
 namespace hexapod::controller {
 
 namespace {

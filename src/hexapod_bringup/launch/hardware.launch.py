@@ -1,13 +1,39 @@
 import os
+import yaml
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, TimerAction
-from launch.conditions import IfCondition
+from launch.actions import DeclareLaunchArgument, OpaqueFunction, TimerAction
 from launch.substitutions import Command, FindExecutable, LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
+def _create_imu_node(context):
+    hw_params_path = LaunchConfiguration('hardware_params_file').perform(context)
+    with open(hw_params_path, 'r', encoding='utf-8') as f:
+        hw_cfg = yaml.safe_load(f) or {}
+
+    imu_cfg = hw_cfg.get('imu', {})
+    imu_params = {
+        'use_sim_time': False,
+        'i2c_device': str(imu_cfg.get('i2c_device', '/dev/i2c-1')),
+        'i2c_address': int(imu_cfg.get('i2c_address', 0x28)),
+        'frame_id': str(imu_cfg.get('frame_id', 'base_link')),
+        'publish_rate_hz': float(imu_cfg.get('publish_rate_hz', 100.0)),
+        'mount_rpy_deg': [
+            float(v) for v in imu_cfg.get('mount_rpy_deg', [0.0, 0.0, 0.0])
+        ],
+    }
+
+    return [
+        Node(
+            package='hexapod_hardware',
+            executable='bno055_imu_node',
+            name='bno055_imu_node',
+            output='screen',
+            parameters=[imu_params],
+        )
+    ]
 
 def generate_launch_description():
     pkg_hexapod_bringup = get_package_share_directory('hexapod_bringup')
@@ -32,13 +58,6 @@ def generate_launch_description():
         description='Serial device for Feetech ST3215 bus'
     )
     serial_port = LaunchConfiguration('serial_port')
-
-    use_imu_arg = DeclareLaunchArgument(
-        name='use_imu',
-        default_value='true',
-        description='Whether IMU feedback is enabled'
-    )
-    use_imu = LaunchConfiguration('use_imu')
 
     auto_stand_arg = DeclareLaunchArgument(
         name='auto_stand',
@@ -113,21 +132,7 @@ def generate_launch_description():
         ]
     )
 
-    bno055_imu_node = Node(
-        condition=IfCondition(use_imu),
-        package='hexapod_hardware',
-        executable='bno055_imu_node',
-        name='bno055_imu_node',
-        output='screen',
-        parameters=[{
-            'use_sim_time': False,
-            'i2c_device': '/dev/i2c-1',
-            'i2c_address': 0x28,
-            'frame_id': 'base_link',
-            'publish_rate_hz': 100.0,
-            'mount_rpy_deg': [0.0, 180.0, 0.0],
-        }],
-    )
+    bno055_imu_node = OpaqueFunction(function=_create_imu_node)
 
     locomotion_node = TimerAction(
         period=3.5,
@@ -143,7 +148,6 @@ def generate_launch_description():
                         'use_sim_time': False,
                         'auto_stand': auto_stand,
                         'gait_type': gait_type,
-                        'use_imu': use_imu,
                     },
                 ],
             )
@@ -153,7 +157,6 @@ def generate_launch_description():
     return LaunchDescription([
         hardware_params_arg,
         serial_port_arg,
-        use_imu_arg,
         auto_stand_arg,
         gait_type_arg,
         robot_state_publisher,

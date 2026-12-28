@@ -5,37 +5,20 @@ import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (
-    AppendEnvironmentVariable,
     DeclareLaunchArgument,
     IncludeLaunchDescription,
     TimerAction,
 )
-from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration, PythonExpression
+from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
-import xacro
 
 
 def generate_launch_description():
     """Generate the launch description for Gazebo Sim and ros2_control."""
-    pkg_ros_gz_sim = get_package_share_directory('ros_gz_sim')
     pkg_hexapod_description = get_package_share_directory('hexapod_description')
     pkg_hexapod_controller = get_package_share_directory('hexapod_controller')
 
-    # Parent directory of 'hexapod_description' in install/share
-    # Required for Gazebo Sim to resolve 'model://hexapod_description/meshes/...'
-    install_share_dir = os.path.dirname(pkg_hexapod_description)
-
-    gz_resource_path = AppendEnvironmentVariable(
-        name='GZ_SIM_RESOURCE_PATH',
-        value=install_share_dir
-    )
-
-    ign_resource_path = AppendEnvironmentVariable(
-        name='IGN_GAZEBO_RESOURCE_PATH',
-        value=install_share_dir
-    )
 
     # Launch Arguments
     use_sim_time_arg = DeclareLaunchArgument(
@@ -73,100 +56,29 @@ def generate_launch_description():
     )
     locomotion_config = LaunchConfiguration('locomotion_config')
 
-    # Robot Description (URDF/Xacro)
-    robot_description_file = os.path.join(pkg_hexapod_description, 'urdf', 'hexapod.xacro')
-    robot_description_config = xacro.process_file(robot_description_file)
-    robot_description = {'robot_description': robot_description_config.toxml()}
-
-    robot_state_publisher = Node(
-        package='robot_state_publisher',
-        executable='robot_state_publisher',
-        name='robot_state_publisher',
-        output='screen',
-        parameters=[robot_description, {'use_sim_time': use_sim_time}],
+    spawn_z_arg = DeclareLaunchArgument(
+        name='spawn_z',
+        default_value='0.18',
+        description='Initial spawn height (Z) in meters'
     )
+    spawn_z = LaunchConfiguration('spawn_z')
 
-    # Gazebo Sim: supports GUI (default) or headless via -s flag
-    gz_args = PythonExpression([
-        "'-s -r -v 3 ' + '", world,
-        "' if '", headless, "' == 'true' else '-r -v 3 ' + '", world, "'"
-    ])
-
-    gazebo = IncludeLaunchDescription(
+    gazebo_launch = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
-            os.path.join(pkg_ros_gz_sim, 'launch', 'gz_sim.launch.py')
+            os.path.join(pkg_hexapod_description, 'launch', 'gazebo.launch.py')
         ),
-        launch_arguments={'gz_args': gz_args}.items()
-    )
-
-    # Parameter Bridge: clock + IMU
-    bridge_config_file = os.path.join(
-        pkg_hexapod_description, 'config', 'ros_gz_bridge_gazebo.yaml'
-    )
-    ros_gz_bridge = Node(
-        package='ros_gz_bridge',
-        executable='parameter_bridge',
-        parameters=[{'config_file': bridge_config_file}, {'use_sim_time': use_sim_time}],
-        output='screen'
-    )
-
-    # Controllers config file
-    controllers_file = os.path.join(
-        pkg_hexapod_description, 'config', 'hexapod_controllers.yaml'
-    )
-
-    # Spawn Robot into Gazebo
-    # Spawn at z=0.18m (close to nominal stance height ~0.11m so it drops gently into stance)
-    spawn_robot = TimerAction(
-        period=2.0,
-        actions=[
-            Node(
-                package='ros_gz_sim',
-                executable='create',
-                arguments=[
-                    '-topic', '/robot_description',
-                    '-name', 'hexapod',
-                    '-allow_renaming', 'false',
-                    '-x', '0.0',
-                    '-y', '0.0',
-                    '-z', '0.18',
-                    '-Y', '0.0'
-                ],
-                output='screen'
-            )
-        ]
-    )
-
-    # Spawn ros2_control controllers
-    load_joint_state_broadcaster = TimerAction(
-        period=4.0,
-        actions=[
-            Node(
-                condition=IfCondition(load_controllers),
-                package='controller_manager',
-                executable='spawner',
-                arguments=['joint_state_broadcaster', '--param-file', controllers_file],
-                output='screen',
-            )
-        ]
-    )
-
-    load_forward_position_controller = TimerAction(
-        period=5.0,
-        actions=[
-            Node(
-                condition=IfCondition(load_controllers),
-                package='controller_manager',
-                executable='spawner',
-                arguments=['forward_position_controller', '--param-file', controllers_file],
-                output='screen',
-            )
-        ]
+        launch_arguments={
+            'use_sim_time': use_sim_time,
+            'world': world,
+            'headless': headless,
+            'spawn_z': spawn_z,
+            'load_controllers': load_controllers,
+        }.items()
     )
 
     # Locomotion Engine Node
     locomotion_node = TimerAction(
-        period=6.0,
+        period=7.0,
         actions=[
             Node(
                 package='hexapod_controller',
@@ -182,18 +94,12 @@ def generate_launch_description():
     )
 
     return LaunchDescription([
-        gz_resource_path,
-        ign_resource_path,
         use_sim_time_arg,
         world_arg,
         headless_arg,
+        spawn_z_arg,
         load_controllers_arg,
         locomotion_config_arg,
-        gazebo,
-        ros_gz_bridge,
-        robot_state_publisher,
-        spawn_robot,
-        load_joint_state_broadcaster,
-        load_forward_position_controller,
+        gazebo_launch,
         locomotion_node,
     ])

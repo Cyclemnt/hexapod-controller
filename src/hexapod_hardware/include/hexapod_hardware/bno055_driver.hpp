@@ -2,7 +2,6 @@
 #define HEXAPOD_HARDWARE_BNO055_DRIVER_HPP_
 
 #include <cstdint>
-#include <span>
 
 #include "hexapod_hardware/posix_i2c_bus.hpp"
 

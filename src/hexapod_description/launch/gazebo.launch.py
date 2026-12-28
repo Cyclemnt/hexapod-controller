@@ -10,7 +10,7 @@ from launch.actions import (
 )
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
 import xacro
 
@@ -40,8 +40,40 @@ def generate_launch_description():
     )
     load_controllers = LaunchConfiguration('load_controllers')
 
+    use_sim_time_arg = DeclareLaunchArgument(
+        name='use_sim_time',
+        default_value='true',
+        description='Use simulation (Gazebo) clock if true'
+    )
+    use_sim_time = LaunchConfiguration('use_sim_time')
+
+    world_arg = DeclareLaunchArgument(
+        name='world',
+        default_value='empty.sdf',
+        description='Path to the Gazebo SDF world file'
+    )
+    world = LaunchConfiguration('world')
+
+    headless_arg = DeclareLaunchArgument(
+        name='headless',
+        default_value='false',
+        description='Run Gazebo headless (no GUI) if true'
+    )
+    headless = LaunchConfiguration('headless')
+
+    spawn_z_arg = DeclareLaunchArgument(
+        name='spawn_z',
+        default_value='0.18',
+        description='Initial spawn height (Z) in meters'
+    )
+    spawn_z = LaunchConfiguration('spawn_z')
+
     robot_description_file = os.path.join(pkg_hexapod_description, 'urdf', 'hexapod.xacro')
     ros_gz_bridge_config = os.path.join(pkg_hexapod_description, 'config', 'ros_gz_bridge_gazebo.yaml')
+
+    controllers_file = os.path.join(
+        pkg_hexapod_description, 'config', 'hexapod_controllers.yaml'
+    )
 
     robot_description_config = xacro.process_file(robot_description_file)
     robot_description = {'robot_description': robot_description_config.toxml()}
@@ -51,14 +83,19 @@ def generate_launch_description():
         executable='robot_state_publisher',
         name='robot_state_publisher',
         output='screen',
-        parameters=[robot_description],
+        parameters=[robot_description, {'use_sim_time': use_sim_time}],
     )
+
+    gz_args = PythonExpression([
+        "'-s -r -v 3 ' + '", world,
+        "' if '", headless, "' == 'true' else '-r -v 3 ' + '", world, "'"
+    ])
 
     gazebo = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             os.path.join(pkg_ros_gz_sim, 'launch', 'gz_sim.launch.py')
         ),
-        launch_arguments={'gz_args': '-r -v 4 empty.sdf'}.items()
+        launch_arguments={'gz_args': gz_args}.items()
     )
 
     spawn_robot = TimerAction(
@@ -73,7 +110,7 @@ def generate_launch_description():
                     '-allow_renaming', 'false',
                     '-x', '0.0',
                     '-y', '0.0',
-                    '-z', '0.25',
+                    '-z', spawn_z,
                     '-Y', '0.0'
                 ],
                 output='screen'
@@ -89,7 +126,7 @@ def generate_launch_description():
                 condition=IfCondition(load_controllers),
                 package='controller_manager',
                 executable='spawner',
-                arguments=['joint_state_broadcaster'],
+                arguments=['joint_state_broadcaster', '--param-file', controllers_file],
                 output='screen',
             )
         ]
@@ -102,7 +139,7 @@ def generate_launch_description():
                 condition=IfCondition(load_controllers),
                 package='controller_manager',
                 executable='spawner',
-                arguments=['forward_position_controller'],
+                arguments=['forward_position_controller', '--param-file', controllers_file],
                 output='screen',
             )
         ]
@@ -111,7 +148,7 @@ def generate_launch_description():
     ros_gz_bridge = Node(
         package='ros_gz_bridge',
         executable='parameter_bridge',
-        parameters=[{'config_file': ros_gz_bridge_config}],
+        parameters=[{'config_file': ros_gz_bridge_config}, {'use_sim_time': use_sim_time}],
         output='screen'
     )
 
@@ -119,6 +156,10 @@ def generate_launch_description():
         gz_resource_path,
         ign_resource_path,
         controllers_arg,
+        use_sim_time_arg,
+        world_arg,
+        headless_arg,
+        spawn_z_arg,
         gazebo,
         spawn_robot,
         ros_gz_bridge,

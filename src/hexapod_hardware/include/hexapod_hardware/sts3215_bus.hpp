@@ -102,7 +102,6 @@ private:
                                             uint8_t* outError = nullptr);
 
     PosixSerialPort& serialPort_;
-    double maxTorqueNm_{Sts3215Protocol::kDefaultMaxTorqueNm};
     uint32_t timeoutMs_{5};
     bool halfDuplexEcho_{false};
     size_t fallbackStartIndex_{0};

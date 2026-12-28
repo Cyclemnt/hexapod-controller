@@ -26,11 +26,12 @@ URDF/hardware joint limits: coxa `±1.10 rad`, femur `±1.57 rad`, tibia `±1.57
 
 ## Contents
 
-- `config/`: RViz configs (`display.rviz`, `gazebo.rviz`), controller config (`hexapod_controllers.yaml`), and Gazebo bridge config (`ros_gz_bridge_gazebo.yaml`).
+- `config/`: RViz config (`display.rviz`), controller config (`hexapod_controllers.yaml`), and Gazebo bridge config (`ros_gz_bridge_gazebo.yaml`).
 - `launch/`: `display.launch.py` (RViz + joint sliders) and `gazebo.launch.py` (Gazebo + bridge + controllers).
 - `meshes/`: 5 shared STL files (`base_link`, `coxa`, `femur`, `tibia`, `st3215`).
-- `urdf/`: `hexapod.xacro`, `hexapod.gazebo`, `hexapod.ros2_control.xacro` (loads `hardware_params.yaml` when `use_sim:=false`, including hardware watchdog parameters), `materials.xacro`.
-- `worlds/`: `hexapod_terrain.sdf` (flat ground, 12° ramp, step, ditch).
+- `urdf/`: `hexapod.xacro`, `hexapod.gazebo`, `hexapod.ros2_control.xacro` (loads `hexapod_bringup/config/hardware_params.yaml` when `use_sim:=false`, including hardware watchdog parameters), `materials.xacro`.
+- `worlds/`: `hexapod_terrain.sdf` (ground plane `mu=0.85`; central course: ~8° banked roll slope, 15/30/42/20 mm stairs, 14–30 mm stepping stones, chicane double ditches, 38 cm narrow beam; right friction track: dirt `mu=0.55`, tile `mu=0.25`, asphalt `mu=0.70`; left forest undergrowth: undulating soil, roots, branches, stones, visual-only dead leaves; negative-X tracks: 155 mm low archway, 15°/22°/18° ramp, 180 mm gap, 160×280 mm ERP stairs).
+
 
 ## Usage
 

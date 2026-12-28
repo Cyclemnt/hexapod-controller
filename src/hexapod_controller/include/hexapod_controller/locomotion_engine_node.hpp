@@ -6,7 +6,6 @@
 #include <cstdint>
 
 #include "geometry_msgs/msg/pose.hpp"
-#include "geometry_msgs/msg/transform_stamped.hpp"
 #include "geometry_msgs/msg/twist.hpp"
 #include "hexapod_controller/joint_mapping.hpp"
 #include "hexapod_controller/simple_odometry.hpp"

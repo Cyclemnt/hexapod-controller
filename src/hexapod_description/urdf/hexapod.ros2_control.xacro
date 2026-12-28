@@ -2,34 +2,34 @@
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro">
 
   <xacro:macro name="hexapod_ros2_control"
-               params="name use_sim:=true serial_port:='' baud_rate:=1000000 max_torque_nm:=3.0 read_timeout_ms:=6 half_duplex_echo:=auto min_voltage_v:=6.5 max_temperature_c:=70 fault_debounce_count:=3 shutdown_on_fault:=true command_watchdog_topic:='' command_watchdog_timeout_sec:=0.0 hardware_params_file:=''">
+               params="name use_sim:=true serial_port:='' baud_rate:='' max_torque_nm:='' read_timeout_ms:='' half_duplex_echo:='' min_voltage_v:='' max_temperature_c:='' fault_debounce_count:='' shutdown_on_fault:='' command_watchdog_topic:='' command_watchdog_timeout_sec:='' hardware_params_file:=''">
     <xacro:property name="has_hw_yaml" value="${hardware_params_file != ''}"/>
     <xacro:if value="${has_hw_yaml}">
       <xacro:property name="hw_cfg" value="${xacro.load_yaml(hardware_params_file)}"/>
-      <xacro:property name="eff_serial_port" value="${serial_port if serial_port != '' else hw_cfg['serial_port']}"/>
-      <xacro:property name="eff_baud_rate" value="${hw_cfg['baud_rate'] if 'baud_rate' in hw_cfg else baud_rate}"/>
-      <xacro:property name="eff_max_torque" value="${hw_cfg['max_torque_nm'] if 'max_torque_nm' in hw_cfg else max_torque_nm}"/>
-      <xacro:property name="eff_read_timeout" value="${hw_cfg['read_timeout_ms'] if 'read_timeout_ms' in hw_cfg else read_timeout_ms}"/>
-      <xacro:property name="eff_half_duplex" value="${hw_cfg['half_duplex_echo'] if 'half_duplex_echo' in hw_cfg else half_duplex_echo}"/>
-      <xacro:property name="eff_min_voltage" value="${hw_cfg['min_voltage_v'] if 'min_voltage_v' in hw_cfg else min_voltage_v}"/>
-      <xacro:property name="eff_max_temp" value="${hw_cfg['max_temperature_c'] if 'max_temperature_c' in hw_cfg else max_temperature_c}"/>
-      <xacro:property name="eff_debounce" value="${hw_cfg['fault_debounce_count'] if 'fault_debounce_count' in hw_cfg else fault_debounce_count}"/>
-      <xacro:property name="eff_shutdown" value="${hw_cfg['shutdown_on_fault'] if 'shutdown_on_fault' in hw_cfg else shutdown_on_fault}"/>
-      <xacro:property name="eff_wd_topic" value="${hw_cfg['command_watchdog_topic'] if 'command_watchdog_topic' in hw_cfg else command_watchdog_topic}"/>
-      <xacro:property name="eff_wd_timeout" value="${hw_cfg['command_watchdog_timeout_sec'] if 'command_watchdog_timeout_sec' in hw_cfg else command_watchdog_timeout_sec}"/>
+      <xacro:property name="eff_serial_port" value="${serial_port if serial_port != '' else (hw_cfg['serial_port'] if 'serial_port' in hw_cfg else '/dev/ttyAMA0')}"/>
+      <xacro:property name="eff_baud_rate" value="${baud_rate if baud_rate != '' else (hw_cfg['baud_rate'] if 'baud_rate' in hw_cfg else 1000000)}"/>
+      <xacro:property name="eff_max_torque" value="${max_torque_nm if max_torque_nm != '' else (hw_cfg['max_torque_nm'] if 'max_torque_nm' in hw_cfg else 3.0)}"/>
+      <xacro:property name="eff_read_timeout" value="${read_timeout_ms if read_timeout_ms != '' else (hw_cfg['read_timeout_ms'] if 'read_timeout_ms' in hw_cfg else 6)}"/>
+      <xacro:property name="eff_half_duplex" value="${half_duplex_echo if half_duplex_echo != '' else (hw_cfg['half_duplex_echo'] if 'half_duplex_echo' in hw_cfg else 'auto')}"/>
+      <xacro:property name="eff_min_voltage" value="${min_voltage_v if min_voltage_v != '' else (hw_cfg['min_voltage_v'] if 'min_voltage_v' in hw_cfg else 6.5)}"/>
+      <xacro:property name="eff_max_temp" value="${max_temperature_c if max_temperature_c != '' else (hw_cfg['max_temperature_c'] if 'max_temperature_c' in hw_cfg else 70)}"/>
+      <xacro:property name="eff_debounce" value="${fault_debounce_count if fault_debounce_count != '' else (hw_cfg['fault_debounce_count'] if 'fault_debounce_count' in hw_cfg else 3)}"/>
+      <xacro:property name="eff_shutdown" value="${shutdown_on_fault if shutdown_on_fault != '' else (hw_cfg['shutdown_on_fault'] if 'shutdown_on_fault' in hw_cfg else 'true')}"/>
+      <xacro:property name="eff_wd_topic" value="${command_watchdog_topic if command_watchdog_topic != '' else (hw_cfg['command_watchdog_topic'] if 'command_watchdog_topic' in hw_cfg else '')}"/>
+      <xacro:property name="eff_wd_timeout" value="${command_watchdog_timeout_sec if command_watchdog_timeout_sec != '' else (hw_cfg['command_watchdog_timeout_sec'] if 'command_watchdog_timeout_sec' in hw_cfg else 0.0)}"/>
     </xacro:if>
     <xacro:unless value="${has_hw_yaml}">
       <xacro:property name="eff_serial_port" value="${serial_port if serial_port != '' else '/dev/ttyAMA0'}"/>
-      <xacro:property name="eff_baud_rate" value="${baud_rate}"/>
-      <xacro:property name="eff_max_torque" value="${max_torque_nm}"/>
-      <xacro:property name="eff_read_timeout" value="${read_timeout_ms}"/>
-      <xacro:property name="eff_half_duplex" value="${half_duplex_echo}"/>
-      <xacro:property name="eff_min_voltage" value="${min_voltage_v}"/>
-      <xacro:property name="eff_max_temp" value="${max_temperature_c}"/>
-      <xacro:property name="eff_debounce" value="${fault_debounce_count}"/>
-      <xacro:property name="eff_shutdown" value="${shutdown_on_fault}"/>
-      <xacro:property name="eff_wd_topic" value="${command_watchdog_topic}"/>
-      <xacro:property name="eff_wd_timeout" value="${command_watchdog_timeout_sec}"/>
+      <xacro:property name="eff_baud_rate" value="${baud_rate if baud_rate != '' else 1000000}"/>
+      <xacro:property name="eff_max_torque" value="${max_torque_nm if max_torque_nm != '' else 3.0}"/>
+      <xacro:property name="eff_read_timeout" value="${read_timeout_ms if read_timeout_ms != '' else 6}"/>
+      <xacro:property name="eff_half_duplex" value="${half_duplex_echo if half_duplex_echo != '' else 'auto'}"/>
+      <xacro:property name="eff_min_voltage" value="${min_voltage_v if min_voltage_v != '' else 6.5}"/>
+      <xacro:property name="eff_max_temp" value="${max_temperature_c if max_temperature_c != '' else 70}"/>
+      <xacro:property name="eff_debounce" value="${fault_debounce_count if fault_debounce_count != '' else 3}"/>
+      <xacro:property name="eff_shutdown" value="${shutdown_on_fault if shutdown_on_fault != '' else 'true'}"/>
+      <xacro:property name="eff_wd_topic" value="${command_watchdog_topic if command_watchdog_topic != '' else ''}"/>
+      <xacro:property name="eff_wd_timeout" value="${command_watchdog_timeout_sec if command_watchdog_timeout_sec != '' else 0.0}"/>
     </xacro:unless>
 
     <ros2_control name="${name}" type="system">

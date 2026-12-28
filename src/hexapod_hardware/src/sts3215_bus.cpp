@@ -6,10 +6,9 @@
 namespace hexapod::hardware {
 
 Sts3215Bus::Sts3215Bus(PosixSerialPort& serialPort,
-                       double maxTorqueNm,
+                       double /*maxTorqueNm*/,
                        uint32_t timeoutMs) noexcept
     : serialPort_(serialPort),
-      maxTorqueNm_(maxTorqueNm),
       timeoutMs_(timeoutMs) {}
 
 bool Sts3215Bus::drainEcho(size_t txLength) {

@@ -13,7 +13,7 @@ install(DIRECTORY
   launch
   config
   DESTINATION share/${PROJECT_NAME}
-  FILES_MATCHING PATTERN "*.py" PATTERN "*.yaml" PATTERN "*.rviz"
+  FILES_MATCHING PATTERN "*.py" PATTERN "*.yaml"
 )
 
 # Install Python teleop executable
