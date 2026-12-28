@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import os
 import select
 import sys
 import termios
@@ -67,41 +68,94 @@ class HexapodTeleopKeyboard(Node):
         self.wz = 0.0
         self.cmd_pub.publish(Twist())
 
+    def _on_trigger_response(self, future, label):
+        try:
+            response = future.result()
+        except Exception as exc:
+            print(f'\r[ERROR] Service {label} failed: {exc}', end='\r\n', flush=True)
+            return
+
+        if response is None:
+            print(f'\r[ERROR] Service {label} returned no response.', end='\r\n', flush=True)
+        elif response.success:
+            print(f'\r[INFO] {label}: {response.message}', end='\r\n', flush=True)
+        else:
+            print(f'\r[WARN] {label} rejected: {response.message}', end='\r\n', flush=True)
+
     def call_trigger(self, client, label):
         if not client.wait_for_service(timeout_sec=0.5):
-            print(f'\r[WARN] Service {label} unavailable.             ')
+            print(f'\r[WARN] Service {label} unavailable.', end='\r\n', flush=True)
             return
-        client.call_async(Trigger.Request())
-        print(f'\r[INFO] Command sent: {label}                    ')
+        future = client.call_async(Trigger.Request())
+        future.add_done_callback(
+            lambda fut, srv_label=label: self._on_trigger_response(fut, srv_label)
+        )
+        print(f'\r[INFO] Command sent: {label}', end='\r\n', flush=True)
 
 
-def get_key(settings, timeout=0.05):
-    tty.setraw(sys.stdin.fileno())
-    rlist, _, _ = select.select([sys.stdin], [], [], timeout)
-    key = ''
-    if rlist:
-        key = sys.stdin.read(1)
-        if key == '\x1b':
-            r2, _, _ = select.select([sys.stdin], [], [], 0.01)
-            if r2:
-                key += sys.stdin.read(2)
-    termios.tcsetattr(sys.stdin, termios.TCSADRAIN, settings)
+def get_key(fd, timeout=0.02):
+    rlist, _, _ = select.select([fd], [], [], timeout)
+    if not rlist:
+        return ''
+
+    first = os.read(fd, 1)
+    if not first:
+        return None
+
+    key = first.decode('utf-8', errors='ignore')
+    if key == '\x1b':
+        r2, _, _ = select.select([fd], [], [], 0.01)
+        if r2:
+            second = os.read(fd, 1)
+            if second:
+                key += second.decode('utf-8', errors='ignore')
+                # Consume full CSI/SS3 sequences (e.g. '\x1b[A', '\x1b[21~')
+                # without blocking or leaving trailing digits ('1', '2').
+                if second in (b'[', b'O'):
+                    for _ in range(6):
+                        r_next, _, _ = select.select([fd], [], [], 0.01)
+                        if not r_next:
+                            break
+                        nxt = os.read(fd, 1)
+                        if not nxt:
+                            break
+                        key += nxt.decode('utf-8', errors='ignore')
+                        if 0x40 <= nxt[0] <= 0x7E:
+                            break
     return key
 
 
 def main():
-    settings = termios.tcgetattr(sys.stdin)
-    rclpy.init()
-    node = HexapodTeleopKeyboard()
+    if not sys.stdin.isatty():
+        print('[ERROR] teleop_keyboard requires an interactive TTY on stdin.',
+              file=sys.stderr)
+        sys.exit(1)
 
-    print(HELP_MSG)
-    print(f'Current speed -> linear: {node.linear_speed:.3f} m/s | '
-          f'angular: {node.angular_speed:.2f} rad/s')
-
+    fd = sys.stdin.fileno()
     try:
+        settings = termios.tcgetattr(fd)
+    except termios.error as exc:
+        print(f'[ERROR] Unable to read terminal settings: {exc}', file=sys.stderr)
+        sys.exit(1)
+
+    node = None
+    raw_mode = False
+    try:
+        rclpy.init()
+        node = HexapodTeleopKeyboard()
+
+        print(HELP_MSG)
+        print(f'Current speed -> linear: {node.linear_speed:.3f} m/s | '
+              f'angular: {node.angular_speed:.2f} rad/s', flush=True)
+
+        raw_mode = True
+        tty.setraw(fd)
+
         while rclpy.ok():
-            rclpy.spin_once(node, timeout_sec=0.01)
-            key = get_key(settings, timeout=0.05)
+            rclpy.spin_once(node, timeout_sec=0.0)
+            key = get_key(fd, timeout=0.02)
+            if key is None:
+                break
 
             if key in ('z', 'Z', '\x1b[A'):
                 node.vx, node.vy, node.wz = node.linear_speed, 0.0, 0.0
@@ -121,12 +175,14 @@ def main():
                 node.linear_speed = min(0.25, node.linear_speed * 1.1)
                 node.angular_speed = min(1.00, node.angular_speed * 1.1)
                 print(f'\rSpeed -> lin: {node.linear_speed:.3f} m/s | '
-                      f'ang: {node.angular_speed:.2f} rad/s     ')
+                      f'ang: {node.angular_speed:.2f} rad/s     ',
+                      end='\r\n', flush=True)
             elif key == '-':
                 node.linear_speed = max(0.01, node.linear_speed * 0.9)
                 node.angular_speed = max(0.05, node.angular_speed * 0.9)
                 print(f'\rSpeed -> lin: {node.linear_speed:.3f} m/s | '
-                      f'ang: {node.angular_speed:.2f} rad/s     ')
+                      f'ang: {node.angular_speed:.2f} rad/s     ',
+                      end='\r\n', flush=True)
             elif key == '1':
                 node.send_stop()
                 node.call_trigger(node.stand_cli, '/hexapod/stand')
@@ -136,10 +192,19 @@ def main():
             elif key == '\x03':  # Ctrl-C
                 break
     finally:
-        node.send_stop()
-        termios.tcsetattr(sys.stdin, termios.TCSADRAIN, settings)
-        node.destroy_node()
-        rclpy.shutdown()
+        if raw_mode:
+            try:
+                termios.tcsetattr(fd, termios.TCSADRAIN, settings)
+            except termios.error:
+                pass
+        if rclpy.ok():
+            if node is not None:
+                try:
+                    node.send_stop()
+                except Exception:
+                    pass
+                node.destroy_node()
+            rclpy.shutdown()
 
 
 if __name__ == '__main__':
