@@ -13,7 +13,9 @@
   <!-- Include modular components -->
   <xacro:include filename="$(find hexapod_description)/urdf/materials.xacro" />
   <xacro:include filename="$(find hexapod_description)/urdf/hexapod.ros2_control.xacro" />
-  <xacro:include filename="$(find hexapod_description)/urdf/hexapod.gazebo" />
+  <xacro:if value="$(arg use_sim)">
+    <xacro:include filename="$(find hexapod_description)/urdf/hexapod.gazebo" />
+  </xacro:if>
 
   <!-- ==================== DIMENSIONS & PARAMETERS ==================== -->
   <!-- Chassis & leg kinematic dimensions (meters) -->
