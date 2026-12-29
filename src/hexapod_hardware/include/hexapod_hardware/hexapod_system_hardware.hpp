@@ -85,7 +85,6 @@ private:
         kPreemptedByEstop = 4
     };
 
-    static void getJointLimits(const std::string& jointName, double& lower, double& upper) noexcept;
     void publishDiagnosticsIfDue();
     void stopDiagThread() noexcept;
     void resetTorqueCutState() noexcept;
@@ -100,7 +99,7 @@ private:
     std::string serialPortName_{"/dev/ttyAMA0"};
     uint32_t baudRate_{1000000};
     double maxTorqueNm_{Sts3215Protocol::kDefaultMaxTorqueNm};
-    uint32_t readTimeoutMs_{6};
+    uint32_t readTimeoutMs_{Sts3215Bus::kDefaultTimeoutMs};
     std::string halfDuplexEchoMode_{"auto"};
 
     // Safety thresholds & debounce

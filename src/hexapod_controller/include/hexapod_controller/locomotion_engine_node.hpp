@@ -107,6 +107,7 @@ private:
     std::unique_ptr<core::LocomotionEngine> engine_{};
     UrdfJointMapper jointMapper_{};
     SimpleOdometry odometry_{};
+    std_msgs::msg::Float64MultiArray commandMsg_{};
     uint32_t seenJointMask_{0};
     bool startupPosturePending_{true};
     bool firstCommandPublished_{false};

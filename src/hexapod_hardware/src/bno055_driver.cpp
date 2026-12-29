@@ -77,21 +77,19 @@ bool Bno055Driver::readSample(Bno055Sample& outSample) {
 
     // Single contiguous burst read from ACC_DATA_X_LSB (0x08) through CALIB_STAT (0x35)
     // so accel, gyro, quaternion, and calibration status share one sample window.
-    // Confirm 0x08 against the BNO055 datasheet page 0 register map (and optionally move to bno055_driver.hpp).
-    constexpr uint8_t kAccDataXLsbReg = 0x08;
-    constexpr size_t kSampleBlockLength = static_cast<size_t>(kRegCalibStat - kAccDataXLsbReg) + 1U;
+    constexpr size_t kSampleBlockLength = static_cast<size_t>(kRegCalibStat - kRegAccDataXLsb) + 1U;
     static_assert(kSampleBlockLength == 46U, "Expected 46 contiguous bytes from 0x08 to 0x35.");
 
     constexpr size_t kAccOffset = 0U;                                                      // 0x08..0x0D (6 bytes)
-    constexpr size_t kGyrOffset = static_cast<size_t>(kRegGyrDataXLsb - kAccDataXLsbReg);  // 0x14..0x19 (6 bytes)
-    constexpr size_t kQuaOffset = static_cast<size_t>(kRegQuaDataWLsb - kAccDataXLsbReg);  // 0x20..0x27 (8 bytes)
-    constexpr size_t kCalibOffset = static_cast<size_t>(kRegCalibStat - kAccDataXLsbReg);  // 0x35 (1 byte)
+    constexpr size_t kGyrOffset = static_cast<size_t>(kRegGyrDataXLsb - kRegAccDataXLsb);  // 0x14..0x19 (6 bytes)
+    constexpr size_t kQuaOffset = static_cast<size_t>(kRegQuaDataWLsb - kRegAccDataXLsb);  // 0x20..0x27 (8 bytes)
+    constexpr size_t kCalibOffset = static_cast<size_t>(kRegCalibStat - kRegAccDataXLsb);  // 0x35 (1 byte)
     static_assert(kGyrOffset == 12U, "Unexpected GYR_DATA offset.");
     static_assert(kQuaOffset == 24U, "Unexpected QUA_DATA offset.");
     static_assert(kCalibOffset == 45U, "Unexpected CALIB_STAT offset.");
 
     std::array<uint8_t, kSampleBlockLength> raw{};
-    if (!i2cBus_.readRegisters(kAccDataXLsbReg, raw)) {
+    if (!i2cBus_.readRegisters(kRegAccDataXLsb, raw)) {
         return false;
     }
 

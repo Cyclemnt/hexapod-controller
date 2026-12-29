@@ -184,6 +184,7 @@ void LocomotionEngineNode::initEngine() {
 
 void LocomotionEngineNode::initInterfaces() {
     commandPublisher_ = create_publisher<std_msgs::msg::Float64MultiArray>(commandTopic_, 10);
+    commandMsg_.data.assign(UrdfJointMapper::kNumJoints, 0.0);
     odomPublisher_ = create_publisher<nav_msgs::msg::Odometry>(odomTopic_, 20);
     if (publishOdomTf_) {
         tfBroadcaster_ = std::make_unique<tf2_ros::TransformBroadcaster>(*this);
@@ -295,10 +296,8 @@ void LocomotionEngineNode::timerCallback() {
 
     // Map kinematic angles to URDF joint order and signs
     const auto urdfCommandValues = jointMapper_.mapToUrdf(kinematicAngles);
-
-    std_msgs::msg::Float64MultiArray commandMsg;
-    commandMsg.data = urdfCommandValues;
-    commandPublisher_->publish(commandMsg);
+    std::copy(urdfCommandValues.begin(), urdfCommandValues.end(), commandMsg_.data.begin());
+    commandPublisher_->publish(commandMsg_);
     firstCommandPublished_ = true;
 }
 

@@ -352,16 +352,6 @@ void HexapodSystemHardware::releaseResources() {
     diagNode_.reset();
 }
 
-void HexapodSystemHardware::getJointLimits(const std::string& jointName, double& lower, double& upper) noexcept {
-    if (jointName.find("coxa") != std::string::npos) {
-        lower = -1.10;
-        upper = 1.10;
-    } else {
-        lower = -1.57;
-        upper = 1.57;
-    }
-}
-
 hardware_interface::CallbackReturn HexapodSystemHardware::on_init(
     const hardware_interface::HardwareComponentInterfaceParams& params) {
     if (hardware_interface::SystemInterface::on_init(params) !=
@@ -555,7 +545,25 @@ hardware_interface::CallbackReturn HexapodSystemHardware::on_init(
         };
         servoIdsScratch_[i] = servoId;
 
-        getJointLimits(joint.name, lowerLimits_[i], upperLimits_[i]);
+        const auto minIt = joint.parameters.find("min_position");
+        const auto maxIt = joint.parameters.find("max_position");
+        if (minIt == joint.parameters.end() || maxIt == joint.parameters.end()) {
+            RCLCPP_ERROR(logger_,
+                         "Joint '%s': missing required parameter(s) 'min_position'/'max_position'.",
+                         joint.name.c_str());
+            return hardware_interface::CallbackReturn::ERROR;
+        }
+        double lower = 0.0;
+        double upper = 0.0;
+        if (!parseDoubleParam(minIt->second, lower) || !parseDoubleParam(maxIt->second, upper) ||
+            lower >= upper) {
+            RCLCPP_ERROR(logger_,
+                         "Joint '%s': invalid limits 'min_position'='%s', 'max_position'='%s' (expected finite min < max).",
+                         joint.name.c_str(), minIt->second.c_str(), maxIt->second.c_str());
+            return hardware_interface::CallbackReturn::ERROR;
+        }
+        lowerLimits_[i] = lower;
+        upperLimits_[i] = upper;
         hwCommands_[i] = 0.0;
         hwStatesPos_[i] = 0.0;
         hwStatesVel_[i] = 0.0;
@@ -583,7 +591,7 @@ hardware_interface::CallbackReturn HexapodSystemHardware::on_configure(
         return hardware_interface::CallbackReturn::ERROR;
     }
 
-    bus_ = std::make_unique<Sts3215Bus>(serialPort_, maxTorqueNm_, readTimeoutMs_);
+    bus_ = std::make_unique<Sts3215Bus>(serialPort_, readTimeoutMs_);
     if (halfDuplexEchoMode_ == "true" || halfDuplexEchoMode_ == "True" || halfDuplexEchoMode_ == "1") {
         bus_->setHalfDuplexEcho(true);
     } else if (halfDuplexEchoMode_ == "false" || halfDuplexEchoMode_ == "False" || halfDuplexEchoMode_ == "0") {

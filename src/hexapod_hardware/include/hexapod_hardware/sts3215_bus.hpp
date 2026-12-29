@@ -48,11 +48,12 @@ public:
     static constexpr uint32_t kMaxSingleReadTimeoutMs = 3;
     static constexpr size_t kTxBufferSize = 256;
     static constexpr size_t kRxBufferSize = 512;
+    static constexpr uint32_t kDefaultTimeoutMs = 6;
 
     explicit Sts3215Bus(PosixSerialPort& serialPort,
-                        double maxTorqueNm = Sts3215Protocol::kDefaultMaxTorqueNm,
-                        uint32_t timeoutMs = 5) noexcept;
+                        uint32_t timeoutMs = kDefaultTimeoutMs) noexcept;
 
+    // Public utility helper kept for external tests/CLI (not called inside hexapod_hardware).
     [[nodiscard]] bool ping(uint8_t id);
     [[nodiscard]] bool setTorqueEnable(uint8_t id, bool enable, uint32_t timeoutOverrideMs = 0);
     [[nodiscard]] bool configureMotionProfile(uint8_t id, uint8_t accel = 0,
@@ -62,6 +63,7 @@ public:
                                  uint32_t timeoutOverrideMs = 0);
     [[nodiscard]] bool writeWord(uint8_t id, uint8_t regAddr, uint16_t value,
                                  uint32_t timeoutOverrideMs = 0);
+    // Public utility helper kept for external tests/CLI.
     [[nodiscard]] bool readBytes(uint8_t id, uint8_t regAddr, uint8_t length,
                                  std::span<uint8_t> outData);
 
@@ -70,6 +72,7 @@ public:
                                               std::span<const uint16_t> goalTicks);
 
     // Converts joint angles (rad) using per-joint offset/direction and sends SyncWrite (0x83).
+    // Public utility helper kept for external tests/CLI.
     [[nodiscard]] bool syncWriteJointPositions(std::span<const ServoJointConfig> joints,
                                                std::span<const double> jointPositionsRad);
 
@@ -106,7 +109,7 @@ private:
                                             uint32_t timeoutOverrideMs = 0);
 
     PosixSerialPort& serialPort_;
-    uint32_t timeoutMs_{5};
+    uint32_t timeoutMs_{kDefaultTimeoutMs};
     bool halfDuplexEcho_{false};
     size_t fallbackStartIndex_{0};
     uint8_t lastErrorId_{0};

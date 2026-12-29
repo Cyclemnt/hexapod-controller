@@ -27,11 +27,12 @@ UrdfJointMapper::UrdfJointMapper() noexcept {
     }
 }
 
-UrdfJointMapper::UrdfJointMapper(const std::array<LegJointConfig, 6>& legConfigs) noexcept : legConfigs_(legConfigs) {}
+UrdfJointMapper::UrdfJointMapper(const std::array<LegJointConfig, kNumLegs>& legConfigs) noexcept : legConfigs_(legConfigs) {}
 
-std::vector<double> UrdfJointMapper::mapToUrdf(const std::array<core::LegJointAngles, 6>& kinematicAngles) const noexcept {
-    std::vector<double> urdfAngles(18, 0.0);
-    for (size_t leg = 0; leg < 6; ++leg) {
+std::array<double, UrdfJointMapper::kNumJoints> UrdfJointMapper::mapToUrdf(
+    const std::array<core::LegJointAngles, kNumLegs>& kinematicAngles) const noexcept {
+    std::array<double, kNumJoints> urdfAngles{};
+    for (size_t leg = 0; leg < kNumLegs; ++leg) {
         const auto& angles = kinematicAngles[leg];
         const auto& config = legConfigs_[leg];
 
@@ -42,15 +43,28 @@ std::vector<double> UrdfJointMapper::mapToUrdf(const std::array<core::LegJointAn
     return urdfAngles;
 }
 
-const std::array<std::string, 18>& UrdfJointMapper::getJointNames() noexcept {
+const std::array<std::string, UrdfJointMapper::kNumJoints>& UrdfJointMapper::getJointNames() noexcept {
     return kJointNames;
 }
 
 int UrdfJointMapper::findJointIndex(std::string_view jointName) noexcept {
-    for (size_t i = 0; i < kJointNames.size(); ++i) {
-        if (kJointNames[i] == jointName) {
-            return static_cast<int>(i);
-        }
+    if (!jointName.starts_with("leg_") || jointName.size() < 16 || jointName[5] != '_') {
+        return -1;
+    }
+    const char legChar = jointName[4];
+    if (legChar < '0' || legChar > '5') {
+        return -1;
+    }
+    const int legBase = static_cast<int>(legChar - '0') * 3;
+    const std::string_view suffix = jointName.substr(6);
+    if (suffix == "coxa_joint") {
+        return legBase + 0;
+    }
+    if (suffix == "femur_joint") {
+        return legBase + 1;
+    }
+    if (suffix == "tibia_joint") {
+        return legBase + 2;
     }
     return -1;
 }
@@ -89,13 +103,13 @@ double UrdfJointMapper::mapEffortFromUrdf(size_t legIndex, size_t jointInLeg, do
 }
 
 void UrdfJointMapper::setLegConfig(size_t legIndex, const LegJointConfig& config) noexcept {
-    if (legIndex < 6) {
+    if (legIndex < kNumLegs) {
         legConfigs_[legIndex] = config;
     }
 }
 
-const LegJointConfig& UrdfJointMapper::getLegConfig(size_t legIndex) const noexcept {
-    return legConfigs_[legIndex < 6 ? legIndex : 0];
+const LegJointConfig& UrdfJointMapper::getLegConfig(size_t legIndex) const {
+    return legConfigs_.at(legIndex);
 }
 
 }  // namespace hexapod::controller

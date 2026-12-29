@@ -283,6 +283,12 @@
     max_torque_nm="$(arg max_torque_nm)"
     read_timeout_ms="$(arg read_timeout_ms)"
     half_duplex_echo="$(arg half_duplex_echo)"
-    hardware_params_file="$(arg hardware_params_file)"/>
+    hardware_params_file="$(arg hardware_params_file)"
+    coxa_limit_lower="${coxa_limit_lower}"
+    coxa_limit_upper="${coxa_limit_upper}"
+    femur_limit_lower="${femur_limit_lower}"
+    femur_limit_upper="${femur_limit_upper}"
+    tibia_limit_lower="${tibia_limit_lower}"
+    tibia_limit_upper="${tibia_limit_upper}"/>
 
 </robot>

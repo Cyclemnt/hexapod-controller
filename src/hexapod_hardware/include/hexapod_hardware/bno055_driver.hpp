@@ -26,7 +26,7 @@ struct Bno055Sample {
     double gy{0.0};
     double gz{0.0};
 
-    // Linear acceleration without gravity (m/s^2)
+    // Linear acceleration with gravity (m/s^2), as required by sensor_msgs/msg/Imu
     double ax{0.0};
     double ay{0.0};
     double az{0.0};
@@ -38,21 +38,17 @@ struct Bno055Sample {
 class Bno055Driver {
 public:
     static constexpr uint8_t kDefaultAddress = 0x28;
-    static constexpr uint8_t kAltAddress = 0x29;
     static constexpr uint8_t kChipIdValue = 0xA0;
 
     // BNO055 register map (Page 0)
     static constexpr uint8_t kRegChipId = 0x00;
+    static constexpr uint8_t kRegAccDataXLsb = 0x08;  // 6 bytes (X, Y, Z, with gravity)
     static constexpr uint8_t kRegGyrDataXLsb = 0x14;  // 6 bytes (X, Y, Z)
     static constexpr uint8_t kRegQuaDataWLsb = 0x20;  // 8 bytes (W, X, Y, Z)
-    static constexpr uint8_t kRegLiaDataXLsb = 0x28;  // 6 bytes (X, Y, Z)
     static constexpr uint8_t kRegCalibStat = 0x35;    // 1 byte
     static constexpr uint8_t kRegUnitSel = 0x3B;      // 1 byte
     static constexpr uint8_t kRegOprMode = 0x3D;      // 1 byte
     static constexpr uint8_t kRegPwrMode = 0x3E;      // 1 byte
-
-    static constexpr uint8_t kRegAxisMapConfig = 0x41;  // 1 byte (axis assignment)
-    static constexpr uint8_t kRegAxisMapSign = 0x42;    // 1 byte (axis signs)
 
     static constexpr uint8_t kModeConfig = 0x00;
     static constexpr uint8_t kModeNdof = 0x0C;
@@ -64,7 +60,7 @@ public:
     // Verifies CHIP_ID == 0xA0, switches CONFIGMODE -> PWR_NORMAL -> UNIT_SEL -> NDOF.
     [[nodiscard]] bool initialize();
 
-    // Burst-reads gyro, quaternion, linear acceleration, and calibration status.
+    // Burst-reads accelerometer (with gravity), gyro, quaternion, and calibration status.
     [[nodiscard]] bool readSample(Bno055Sample& outSample);
 
     // Low-level decoding helpers

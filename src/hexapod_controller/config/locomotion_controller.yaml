@@ -1,4 +1,4 @@
-/**:
+locomotion_engine_node:
   ros__parameters:
     # --- Control Loop & ROS 2 Topics ---
     control_rate_hz: 50.0                                   # Locomotion control loop frequency (Hz)

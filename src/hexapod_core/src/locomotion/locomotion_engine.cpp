@@ -671,7 +671,6 @@ void LocomotionEngine::updateLocomotion(double dt) noexcept {
             !legControllers_[i].isStance() && !legControllers_[i].isReflex()) {
             const Point3D landingPos = legControllers_[i].getTrajectoryGenerator().getTargetPosition();
             legControllers_[i].forceStance(landingPos);
-            legs_[i].setTargetInBodyFrame(previousEffPose_.applyBodyIk(landingPos));
         }
 
         const bool allowLegLiftoff = !isCmdZero || legNeedsCentering[i];
