@@ -59,7 +59,8 @@ public:
     // Control inputs
     void setVelocityCommand(const Point3D& linearVel, const Point3D& angularVel) noexcept;
     void setBodyPoseCommand(const BodyPoseCommand& pose) noexcept;
-    void setImuOrientation(double rollRad, double pitchRad, double yawRad) noexcept;
+    // Set valid=false when the IMU stream has timed out; terrain fusion then uses leg support.
+    void setImuOrientation(double rollRad, double pitchRad, double yawRad, bool valid = true) noexcept;
     void setJointFeedbackValid(bool valid) noexcept;
 
     // Queries
@@ -128,6 +129,7 @@ private:
     BodyPoseCommand smoothedUserBodyPose_{};
     double imuRoll_{0.0};
     double imuPitch_{0.0};
+    bool imuOrientationValid_{false};
 
     double idleTimer_{0.0};
     BodyPoseCommand previousEffPose_{};

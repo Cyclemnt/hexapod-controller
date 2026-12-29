@@ -624,7 +624,8 @@ hardware_interface::CallbackReturn HexapodSystemHardware::on_init(
     }
 
     watchdogHoldActive_ = false;
-    servoStatusErrorCounters_.fill(0);
+    feedbackFailureCounters_.fill(0U);
+    servoStatusErrorCounters_.fill(0U);
     resetTorqueCutState();
 
     RCLCPP_INFO(logger_,
@@ -861,8 +862,9 @@ hardware_interface::CallbackReturn HexapodSystemHardware::on_activate(
     watchdogHoldActive_ = false;
     resetTorqueCutState();
     voltageDebounceCounter_ = 0;
-    servoStatusErrorCounters_.fill(0);
-    servoFaultCounters_.fill(0);
+    feedbackFailureCounters_.fill(0U);
+    servoStatusErrorCounters_.fill(0U);
+    servoFaultCounters_.fill(0U);
     servoVoltageCounters_.fill(0);
     telemetryIndex_ = 0;
     lastFaultServoId_ = 0;
@@ -1031,9 +1033,21 @@ hardware_interface::return_type HexapodSystemHardware::read(
 
     for (size_t i = 0; i < kNumJoints; ++i) {
         if (feedbackScratch_[i].valid) {
+            feedbackFailureCounters_[i] = 0U;
             hwStatesPos_[i] = feedbackScratch_[i].positionRad;
             hwStatesVel_[i] = feedbackScratch_[i].velocityRadPerSec;
             hwStatesEff_[i] = feedbackScratch_[i].effortNm;
+        } else {
+            if (feedbackFailureCounters_[i] < kFeedbackFailureDebounceCount) {
+                ++feedbackFailureCounters_[i];
+            }
+            if (feedbackFailureCounters_[i] >= kFeedbackFailureDebounceCount) {
+                // Keep the last known position for TF, but mark dynamic feedback unavailable.
+                // LocomotionEngineNode treats non-finite velocity/effort as an invalid joint sample.
+                const double invalid = std::numeric_limits<double>::quiet_NaN();
+                hwStatesVel_[i] = invalid;
+                hwStatesEff_[i] = invalid;
+            }
         }
         if (feedbackScratch_[i].errorFlags != 0U) {
             hasServoError = true;

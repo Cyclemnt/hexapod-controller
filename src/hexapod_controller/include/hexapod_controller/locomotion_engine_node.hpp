@@ -1,6 +1,7 @@
 #ifndef HEXAPOD_CONTROLLER_LOCOMOTION_ENGINE_NODE_HPP_
 #define HEXAPOD_CONTROLLER_LOCOMOTION_ENGINE_NODE_HPP_
 
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -33,6 +34,7 @@ private:
     void initInterfaces();
 
     void timerCallback();
+    [[nodiscard]] bool hasFreshJointFeedback() const noexcept;
     void updateAndPublishOdometry(const rclcpp::Time& stamp, double dt);
     void cmdVelCallback(const geometry_msgs::msg::Twist::SharedPtr msg);
     void jointStatesCallback(const sensor_msgs::msg::JointState::SharedPtr msg);
@@ -66,6 +68,8 @@ private:
     // Configuration parameters
     double controlRateHz_{50.0};
     double cmdVelTimeoutSec_{0.5};
+    double jointStateTimeoutSec_{0.25};
+    double imuTimeoutSec_{0.25};
     std::string commandTopic_{"/forward_position_controller/commands"};
     std::string cmdVelTopic_{"/cmd_vel"};
     std::string jointStatesTopic_{"/joint_states"};
@@ -118,8 +122,11 @@ private:
     double latestImuPitch_{0.0};
     bool hasImu_{false};
 
+    std::chrono::steady_clock::time_point lastJointStateReceivedTime_{};
+    std::chrono::steady_clock::time_point lastImuReceivedTime_{};
     rclcpp::Time lastCmdVelTime_{0, 0, RCL_ROS_TIME};
     rclcpp::Time lastTimerCall_{0, 0, RCL_ROS_TIME};
+    bool hasReceivedJointStates_{false};
     bool hasReceivedCmdVel_{false};
 };
 

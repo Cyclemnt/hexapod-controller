@@ -9,7 +9,8 @@ TerrainEstimator::TerrainEstimator(const TerrainEstimatorConfig& config) noexcep
     : config_(config) {}
 
 TerrainEstimate TerrainEstimator::estimate(std::span<const Point3D> stanceFeetBodyFrame,
-                                           double imuRoll, double imuPitch) const noexcept {
+                                           double imuRoll, double imuPitch,
+                                           bool imuValid) const noexcept {
     TerrainEstimate result{};
     result.c = -config_.nominalHeight;
 
@@ -83,13 +84,13 @@ TerrainEstimate TerrainEstimator::estimate(std::span<const Point3D> stanceFeetBo
     result.terrainRoll = +std::atan(result.b);
 
     // Fused attitude compensation (attenuate plane-fit component on non-planar step obstacles)
-    const double weight = std::clamp(config_.imuWeight, 0.0, 1.0);
+    const double weight = imuValid ? std::clamp(config_.imuWeight, 0.0, 1.0) : 0.0;
     const double terrainWeight = (1.0 - weight) * result.planarityConfidence;
     const double fusedPitch = terrainWeight * result.terrainPitch + weight * imuPitch;
     const double fusedRoll = terrainWeight * result.terrainRoll + weight * imuRoll;
 
     // CoM horizontal shift on slopes: use IMU gravity tilt only when IMU fusion is enabled
-    const bool hasImuTilt = (weight > 0.0);
+    const bool hasImuTilt = imuValid && (weight > 0.0);
     const double comPitch = hasImuTilt ? imuPitch : fusedPitch;
     const double comRoll = hasImuTilt ? imuRoll : fusedRoll;
 

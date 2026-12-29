@@ -33,9 +33,11 @@ class TerrainEstimator {
 public:
     explicit TerrainEstimator(const TerrainEstimatorConfig& config = TerrainEstimatorConfig{}) noexcept;
 
-    // Estimates terrain plane from stance foot coordinates and fuses with IMU orientation
+    // Estimates terrain plane and fuses IMU orientation only while imuValid is true.
+    // When the IMU is stale, the estimator falls back to the support-plane estimate.
     [[nodiscard]] TerrainEstimate estimate(std::span<const Point3D> stanceFeetBodyFrame,
-                                          double imuRoll = 0.0, double imuPitch = 0.0) const noexcept;
+                                          double imuRoll = 0.0, double imuPitch = 0.0,
+                                          bool imuValid = true) const noexcept;
 
     [[nodiscard]] const TerrainEstimatorConfig& getConfig() const noexcept { return config_; }
     void setConfig(const TerrainEstimatorConfig& config) noexcept { config_ = config; }

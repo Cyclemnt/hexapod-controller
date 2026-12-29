@@ -33,6 +33,7 @@ public:
     static constexpr uint16_t kMinSafeTicks = 1024;
     static constexpr uint16_t kMaxSafeTicks = 3072;
     static constexpr uint8_t kMaxTorqueDisableVerifyAttempts = 3;
+    static constexpr uint32_t kFeedbackFailureDebounceCount = 3;
     static constexpr double kTorqueDisableRetryIntervalSec = 0.25;
     static constexpr double kTorqueDisableRebroadcastIntervalSec = 0.50;
     static constexpr double kFailedBroadcastRetryIntervalSec = 0.05;
@@ -145,6 +146,7 @@ private:
     std::array<double, kNumJoints> hwStatesEff_{};
 
     std::array<JointFeedback, kNumJoints> feedbackScratch_{};
+    std::array<uint32_t, kNumJoints> feedbackFailureCounters_{};
     std::array<uint8_t, kNumJoints> servoIdsScratch_{};
     std::array<uint16_t, kNumJoints> goalTicksScratch_{};
 

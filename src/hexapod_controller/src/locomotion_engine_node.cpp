@@ -103,6 +103,8 @@ void LocomotionEngineNode::initParameters() {
     baseFrameId_ = declare_parameter<std::string>("base_frame_id", baseFrameId_);
     publishOdomTf_ = declare_parameter<bool>("publish_odom_tf", publishOdomTf_);
     cmdVelTimeoutSec_ = declarePositiveDouble("cmd_vel_timeout_sec", cmdVelTimeoutSec_);
+    jointStateTimeoutSec_ = declarePositiveDouble("joint_state_timeout_sec", jointStateTimeoutSec_);
+    imuTimeoutSec_ = declarePositiveDouble("imu_timeout_sec", imuTimeoutSec_);
 
     // Stance & posture geometry
     sittingHeight_ = declare_parameter<double>("sitting_height", sittingHeight_);
@@ -242,12 +244,13 @@ void LocomotionEngineNode::initInterfaces() {
         cmdVelTopic_, 10,
         [this](const geometry_msgs::msg::Twist::SharedPtr msg) { cmdVelCallback(msg); });
 
+    // State streams are sampled at the control loop's pace; keep only the newest sample.
     jointStatesSubscriber_ = create_subscription<sensor_msgs::msg::JointState>(
-        jointStatesTopic_, 20,
+        jointStatesTopic_, rclcpp::QoS(1),
         [this](const sensor_msgs::msg::JointState::SharedPtr msg) { jointStatesCallback(msg); });
 
     imuSubscriber_ = create_subscription<sensor_msgs::msg::Imu>(
-        imuTopic_, 20,
+        imuTopic_, rclcpp::QoS(1),
         [this](const sensor_msgs::msg::Imu::SharedPtr msg) { imuCallback(msg); });
 
     bodyPoseSubscriber_ = create_subscription<geometry_msgs::msg::Pose>(
@@ -273,7 +276,27 @@ void LocomotionEngineNode::initInterfaces() {
     timer_ = rclcpp::create_timer(this, get_clock(), timerPeriod, [this]() { timerCallback(); });
 }
 
+bool LocomotionEngineNode::hasFreshJointFeedback() const noexcept {
+    if (!hasReceivedJointStates_ || seenJointMask_ != kAllJointsMask) {
+        return false;
+    }
+
+    const auto age = std::chrono::steady_clock::now() - lastJointStateReceivedTime_;
+    return age <= std::chrono::duration<double>(jointStateTimeoutSec_);
+}
+
 void LocomotionEngineNode::timerCallback() {
+    const auto steadyNow = std::chrono::steady_clock::now();
+    if (hasImu_ && (steadyNow - lastImuReceivedTime_) >
+                       std::chrono::duration<double>(imuTimeoutSec_)) {
+        hasImu_ = false;
+        engine_->setImuOrientation(0.0, 0.0, 0.0, false);
+        RCLCPP_WARN_THROTTLE(
+            get_logger(), *get_clock(), 5000,
+            "IMU data on '%s' timed out; falling back to leg-based terrain estimation.",
+            imuTopic_.c_str());
+    }
+
     const auto currentTime = now();
     const bool hasPrevCall = (lastTimerCall_.nanoseconds() > 0);
     const double rawDt = hasPrevCall
@@ -286,14 +309,14 @@ void LocomotionEngineNode::timerCallback() {
         odometry_.reset();
     }
 
-    const bool hasAllJoints = (seenJointMask_ == kAllJointsMask);
+    const bool hasAllJoints = hasFreshJointFeedback();
     engine_->setJointFeedbackValid(hasAllJoints);
 
     // Do not advance transitions or publish commands until all 18 joint positions are received.
     if (!hasAllJoints) {
         RCLCPP_WARN_THROTTLE(
             get_logger(), *get_clock(), 5000,
-            "Waiting for all 18 joint positions on '%s' (seen_mask=0x%05X/0x%05X); holding command output.",
+            "Waiting for fresh feedback from all 18 joints on '%s' (seen_mask=0x%05X/0x%05X); holding command output.",
             jointStatesTopic_.c_str(),
             static_cast<unsigned int>(seenJointMask_),
             static_cast<unsigned int>(kAllJointsMask));
@@ -350,7 +373,7 @@ void LocomotionEngineNode::timerCallback() {
 }
 
 void LocomotionEngineNode::updateAndPublishOdometry(const rclcpp::Time& stamp, double dt) {
-    if (seenJointMask_ != kAllJointsMask) {
+    if (!hasFreshJointFeedback()) {
         return;
     }
 
@@ -443,6 +466,12 @@ void LocomotionEngineNode::cmdVelCallback(const geometry_msgs::msg::Twist::Share
 }
 
 void LocomotionEngineNode::jointStatesCallback(const sensor_msgs::msg::JointState::SharedPtr msg) {
+    lastJointStateReceivedTime_ = std::chrono::steady_clock::now();
+    hasReceivedJointStates_ = true;
+    // /joint_states from joint_state_broadcaster contains the full configured joint list.
+    // Rebuild the mask on every message so a missing/invalid joint cannot stay latched as valid.
+    seenJointMask_ = 0U;
+
     const size_t nameCount = msg->name.size();
     const bool hasPositions = msg->position.size() == nameCount;
     const bool hasVelocities = msg->velocity.size() == nameCount;
@@ -461,34 +490,27 @@ void LocomotionEngineNode::jointStatesCallback(const sensor_msgs::msg::JointStat
                                  ? leg.getCoxaJoint()
                                  : (jointInLeg == 1 ? leg.getFemurJoint() : leg.getTibiaJoint());
 
-        double kinPos = joint.getPresentAngle();
-        if (hasPositions) {
-            const double urdfPos = msg->position[i];
-            if (!std::isfinite(urdfPos)) {
-                continue;
-            }
-            kinPos = jointMapper_.mapPositionFromUrdf(legIndex, jointInLeg, urdfPos);
-            seenJointMask_ |= (1u << static_cast<uint32_t>(jointIdx));
-        } else if (!hasVelocities && !hasEfforts) {
+        // Position is mandatory for feedback used by FK/IK. When velocity or effort
+        // interfaces are present, non-finite values mark a hardware read failure.
+        if (!hasPositions || !std::isfinite(msg->position[i])) {
+            continue;
+        }
+        if ((hasVelocities && !std::isfinite(msg->velocity[i])) ||
+            (hasEfforts && !std::isfinite(msg->effort[i]))) {
             continue;
         }
 
-        const double urdfVel = hasVelocities ? msg->velocity[i] : 0.0;
-        const double urdfEff = hasEfforts ? msg->effort[i] : 0.0;
-        const bool preserveMissing = !hasPositions;
-
+        const double kinPos = jointMapper_.mapPositionFromUrdf(
+            legIndex, jointInLeg, msg->position[i]);
         const double kinVel = hasVelocities
-                                  ? (std::isfinite(urdfVel)
-                                         ? jointMapper_.mapVelocityFromUrdf(legIndex, jointInLeg, urdfVel)
-                                         : 0.0)
-                                  : (preserveMissing ? joint.getPresentVelocity() : 0.0);
+                                  ? jointMapper_.mapVelocityFromUrdf(legIndex, jointInLeg, msg->velocity[i])
+                                  : 0.0;
         const double kinEff = hasEfforts
-                                  ? (std::isfinite(urdfEff)
-                                         ? jointMapper_.mapEffortFromUrdf(legIndex, jointInLeg, urdfEff)
-                                         : 0.0)
-                                  : (preserveMissing ? joint.getPresentEffort() : 0.0);
+                                  ? jointMapper_.mapEffortFromUrdf(legIndex, jointInLeg, msg->effort[i])
+                                  : 0.0;
 
         joint.setPresentState(kinPos, kinVel, kinEff);
+        seenJointMask_ |= (1u << static_cast<uint32_t>(jointIdx));
     }
 }
 
@@ -507,8 +529,9 @@ void LocomotionEngineNode::imuCallback(const sensor_msgs::msg::Imu::SharedPtr ms
 
     latestImuRoll_ = roll;
     latestImuPitch_ = pitch;
+    lastImuReceivedTime_ = std::chrono::steady_clock::now();
     hasImu_ = true;
-    engine_->setImuOrientation(roll, pitch, yaw);
+    engine_->setImuOrientation(roll, pitch, yaw, true);
 }
 
 void LocomotionEngineNode::bodyPoseCallback(const geometry_msgs::msg::Pose::SharedPtr msg) {
@@ -550,9 +573,9 @@ void LocomotionEngineNode::handlePostureService(
     const char* label = toStanding ? "standing" : "sitting";
     const char* labelCap = toStanding ? "Standing" : "Sitting";
 
-    if (seenJointMask_ != kAllJointsMask) {
+    if (!hasFreshJointFeedback()) {
         response->success = false;
-        response->message = "Waiting for complete /joint_states feedback (all 18 joints).";
+        response->message = "Waiting for fresh /joint_states feedback from all 18 joints.";
         RCLCPP_WARN(get_logger(),
                     "Service %s rejected: joint feedback incomplete (seen_mask=0x%05X/0x%05X).",
                     serviceName,

@@ -8,6 +8,8 @@ locomotion_engine_node:
     imu_topic: "/imu/data"                                  # IMU orientation topic (BNO055)
     body_pose_topic: "/hexapod/body_pose_cmd"               # Absolute chassis pose command topic
     cmd_vel_timeout_sec: 0.5                                # Watchdog timeout: auto-stop if /cmd_vel stops publishing (s)
+    joint_state_timeout_sec: 0.25                            # Stop publishing commands if /joint_states is stale (s)
+    imu_timeout_sec: 0.25                                    # Fall back to leg-based terrain estimate if /imu/data is stale (s)
 
     # --- Odometry ---
     odom_topic: "/odom"                # Output odometry topic (pure leg FK, tilt-compensated when IMU active)

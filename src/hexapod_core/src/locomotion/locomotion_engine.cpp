@@ -289,7 +289,7 @@ BodyPoseCommand LocomotionEngine::updateTerrainAndPose(double dt) noexcept {
 
     latestTerrainEstimate_ = terrainEstimator_.estimate(
         std::span<const Point3D>(lastGroundFeetNominal_.data(), kNumLegs),
-        worldImuRoll, worldImuPitch);
+        worldImuRoll, worldImuPitch, imuOrientationValid_);
 
     // Smooth attitude and CoM shift with planarity-confidence weighting, decay, and anti-windup
     constexpr double kAttitudeTauSec = 0.15;
@@ -493,9 +493,11 @@ void LocomotionEngine::setBodyPoseCommand(const BodyPoseCommand& pose) noexcept 
     userBodyPose_ = pose;
 }
 
-void LocomotionEngine::setImuOrientation(double rollRad, double pitchRad, double /*yawRad*/) noexcept {
-    imuRoll_ = rollRad;
-    imuPitch_ = pitchRad;
+void LocomotionEngine::setImuOrientation(
+    double rollRad, double pitchRad, double /*yawRad*/, bool valid) noexcept {
+    imuOrientationValid_ = valid;
+    imuRoll_ = valid ? rollRad : 0.0;
+    imuPitch_ = valid ? pitchRad : 0.0;
 }
 
 void LocomotionEngine::setJointFeedbackValid(bool valid) noexcept {
