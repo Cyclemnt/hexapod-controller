@@ -8,6 +8,12 @@
   <xacro:arg name="max_torque_nm" default="" />
   <xacro:arg name="read_timeout_ms" default="" />
   <xacro:arg name="half_duplex_echo" default="" />
+  <xacro:arg name="min_voltage_v" default="" />
+  <xacro:arg name="max_temperature_c" default="" />
+  <xacro:arg name="fault_debounce_count" default="" />
+  <xacro:arg name="shutdown_on_fault" default="" />
+  <xacro:arg name="command_watchdog_topic" default="" />
+  <xacro:arg name="command_watchdog_timeout_sec" default="" />
   <xacro:arg name="hardware_params_file" default="" />
 
   <!-- Include modular components -->
@@ -51,6 +57,25 @@
     <origin xyz="0 0 0" rpy="0 0 0"/>
   </joint>
 
+  <!-- 6 fixed coxa servos (servo_1, centered at coxa_mount_z) -->
+  <xacro:macro name="base_servo_1" params="yaw">
+    <visual>
+      <origin xyz="${coxa_mount_radius * cos(yaw)} ${coxa_mount_radius * sin(yaw)} ${coxa_mount_z}"
+              rpy="${pi / 2.0} 0 ${yaw}"/>
+      <geometry>
+        <mesh filename="package://hexapod_description/meshes/st3215.stl" scale="0.001 0.001 0.001"/>
+      </geometry>
+      <material name="dark_grey"/>
+    </visual>
+    <collision>
+      <origin xyz="${(coxa_mount_radius - 0.0124) * cos(yaw)} ${(coxa_mount_radius - 0.0124) * sin(yaw)} ${coxa_mount_z}"
+              rpy="0 0 ${yaw}"/>
+      <geometry>
+        <box size="0.045 0.025 0.035"/>
+      </geometry>
+    </collision>
+  </xacro:macro>
+
   <!-- Chassis + 6 fixed coxa servos (servo_1) -->
   <link name="base_link">
     <inertial>
@@ -75,25 +100,6 @@
         <cylinder radius="0.133" length="0.09"/>
       </geometry>
     </collision>
-
-    <!-- 6 fixed coxa servos (servo_1, centered at coxa_mount_z) -->
-    <xacro:macro name="base_servo_1" params="yaw">
-      <visual>
-        <origin xyz="${coxa_mount_radius * cos(yaw)} ${coxa_mount_radius * sin(yaw)} ${coxa_mount_z}"
-                rpy="${pi / 2.0} 0 ${yaw}"/>
-        <geometry>
-          <mesh filename="package://hexapod_description/meshes/st3215.stl" scale="0.001 0.001 0.001"/>
-        </geometry>
-        <material name="dark_grey"/>
-      </visual>
-      <collision>
-        <origin xyz="${(coxa_mount_radius - 0.0124) * cos(yaw)} ${(coxa_mount_radius - 0.0124) * sin(yaw)} ${coxa_mount_z}"
-                rpy="0 0 ${yaw}"/>
-        <geometry>
-          <box size="0.045 0.025 0.035"/>
-        </geometry>
-      </collision>
-    </xacro:macro>
 
     <xacro:base_servo_1 yaw="${pi / 6.0}"/>
     <xacro:base_servo_1 yaw="${pi / 2.0}"/>
@@ -283,6 +289,12 @@
     max_torque_nm="$(arg max_torque_nm)"
     read_timeout_ms="$(arg read_timeout_ms)"
     half_duplex_echo="$(arg half_duplex_echo)"
+    min_voltage_v="$(arg min_voltage_v)"
+    max_temperature_c="$(arg max_temperature_c)"
+    fault_debounce_count="$(arg fault_debounce_count)"
+    shutdown_on_fault="$(arg shutdown_on_fault)"
+    command_watchdog_topic="$(arg command_watchdog_topic)"
+    command_watchdog_timeout_sec="$(arg command_watchdog_timeout_sec)"
     hardware_params_file="$(arg hardware_params_file)"
     coxa_limit_lower="${coxa_limit_lower}"
     coxa_limit_upper="${coxa_limit_upper}"

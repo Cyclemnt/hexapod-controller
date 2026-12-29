@@ -136,12 +136,11 @@ TrajectoryPoint SwingTrajectoryGenerator::evaluate(double elapsedTimeSec) const 
     // elapsedTimeSec >= swingDurationSec_: Probing continuation mode below nominal target
     const double dtProbe = elapsedTimeSec - swingDurationSec_;
     const double maxDrop = config_.maxProbingDistance;
-    const double desiredDrop = dtProbe * config_.probeVelocity;
+    const bool hasProbeVel = (config_.probeVelocity > 1e-6);
+    const double desiredDrop = hasProbeVel ? (dtProbe * config_.probeVelocity) : 0.0;
     const double actualDrop = std::min(desiredDrop, maxDrop);
-    const bool stillDescending = (actualDrop < maxDrop);
-    const double maxProbeDuration = (config_.probeVelocity > 1e-6)
-        ? (maxDrop / config_.probeVelocity)
-        : 0.0;
+    const bool stillDescending = hasProbeVel && (actualDrop < maxDrop);
+    const double maxProbeDuration = hasProbeVel ? (maxDrop / config_.probeVelocity) : 0.0;
     const double dtHoriz = stillDescending ? dtProbe : maxProbeDuration;
 
     const double xPos = targetPosition_.x + touchdownStanceVel_.x * dtHoriz;

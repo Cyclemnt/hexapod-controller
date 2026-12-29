@@ -98,9 +98,9 @@ bool LocomotionEngine::areFeetClose(const std::array<Point3D, kNumLegs>& a,
 }
 
 double LocomotionEngine::computeDefaultMaxApexZ() const noexcept {
-    const auto dims = HexapodGeometry::getDefaultLegDimensions();
-    const double effTibia = std::hypot(dims.tibiaFootX, dims.tibiaFootZ);
-    const double maxReach = (dims.femurLength + effTibia) * 0.98;
+    const auto& kin = legs_[0].getKinematics();
+    const auto& dims = kin.getDimensions();
+    const double maxReach = kin.getMaxReach() * 0.98;
     const double radial = std::max(0.0, config_.stanceRadius - dims.coxaLength);
     const double maxReachZ = std::sqrt(std::max(0.0, maxReach * maxReach - radial * radial));
     const double geometricMaxBodyZ = HexapodGeometry::kCoxaMountZ + maxReachZ;
@@ -125,7 +125,7 @@ void LocomotionEngine::resetFeetToNominal() noexcept {
     }
 }
 
-void LocomotionEngine::beginPostureTransition(bool toStanding, bool skipIfClose) noexcept {
+void LocomotionEngine::beginPostureTransition(bool toStanding) noexcept {
     const auto startFeet = captureCurrentFeetInBody();
     std::array<Point3D, kNumLegs> targetFeet{};
     for (size_t i = 0; i < kNumLegs; ++i) {
@@ -143,7 +143,7 @@ void LocomotionEngine::beginPostureTransition(bool toStanding, bool skipIfClose)
     transitionStartFeet_ = startFeet;
     transitionTargetFeet_ = targetFeet;
 
-    if (skipIfClose && areFeetClose(startFeet, targetFeet, kPostureMatchToleranceM)) {
+    if (areFeetClose(startFeet, targetFeet, kPostureMatchToleranceM)) {
         transitionProgress_ = 1.0;
         isTransitioning_ = false;
         transitionToStanding_ = false;
@@ -289,7 +289,7 @@ BodyPoseCommand LocomotionEngine::updateTerrainAndPose(double dt) noexcept {
 
     latestTerrainEstimate_ = terrainEstimator_.estimate(
         std::span<const Point3D>(lastGroundFeetNominal_.data(), kNumLegs),
-        worldImuRoll, worldImuPitch, imuYaw_);
+        worldImuRoll, worldImuPitch);
 
     // Smooth attitude and CoM shift with planarity-confidence weighting, decay, and anti-windup
     constexpr double kAttitudeTauSec = 0.15;
@@ -380,13 +380,13 @@ void LocomotionEngine::applyLegTargets(std::array<Point3D, kNumLegs>& targetsBod
 
         // Clamp into reachable workspace so a leg never freezes mid-step on extreme poses
         Point3D legPt = leg.getMounting().getTransform().inverseTransformPoint(targetsBody[i]);
-        const auto& dims = leg.getKinematics().getDimensions();
+        const auto& kin = leg.getKinematics();
+        const auto& dims = kin.getDimensions();
         const double rXY = std::hypot(legPt.x, legPt.y);
         const double radial = rXY - dims.coxaLength;
         const double dist = std::hypot(radial, legPt.z);
-        const double effTibia = std::hypot(dims.tibiaFootX, dims.tibiaFootZ);
-        const double minReach = std::abs(dims.femurLength - effTibia) * 1.02;
-        const double maxReach = (dims.femurLength + effTibia) * 0.98;
+        const double minReach = kin.getMinReach() * 1.02;
+        const double maxReach = kin.getMaxReach() * 0.98;
         if (dist > maxReach && dist > 1e-6) {
             const double scale = maxReach / dist;
             const double newRXY = dims.coxaLength + radial * scale;
@@ -434,11 +434,11 @@ Point3D LocomotionEngine::getNominalFootInBody(size_t legIndex) const noexcept {
     return nominalFeetInBody_[legIndex];
 }
 
-const LegLocomotionController& LocomotionEngine::getLegController(size_t legIndex) const noexcept {
+const LegLocomotionController& LocomotionEngine::getLegController(size_t legIndex) const {
     return legControllers_.at(legIndex);
 }
 
-LegLocomotionController& LocomotionEngine::getLegController(size_t legIndex) noexcept {
+LegLocomotionController& LocomotionEngine::getLegController(size_t legIndex) {
     return legControllers_.at(legIndex);
 }
 
@@ -447,20 +447,20 @@ void LocomotionEngine::setConfig(const LocomotionEngineConfig& config) noexcept 
     if (!std::isfinite(config_.legConfig.swingConfig.maxApexZ)) {
         config_.legConfig.swingConfig.maxApexZ = computeDefaultMaxApexZ();
     }
-    gaitScheduler_.setConfig(config_.gaitConfig);
     terrainEstimator_.setConfig(config_.terrainConfig);
     for (auto& lc : legControllers_) {
         lc.setConfig(config_.legConfig);
     }
     computeNominalFeet();
     if (state_ != LocomotionState::kLocomotion) {
+        gaitScheduler_.setConfig(config_.gaitConfig);
         resetFeetToNominal();
         resetTerrainFilter();
     }
 }
 
 void LocomotionEngine::initializePostureFromFeedback(bool autoStand) noexcept {
-    beginPostureTransition(autoStand, true);
+    beginPostureTransition(autoStand);
 }
 
 void LocomotionEngine::requestStanding() noexcept {
@@ -469,7 +469,7 @@ void LocomotionEngine::requestStanding() noexcept {
         state_ == LocomotionState::kLocomotion) {
         return;
     }
-    beginPostureTransition(true, true);
+    beginPostureTransition(true);
 }
 
 void LocomotionEngine::requestSitting() noexcept {
@@ -478,7 +478,7 @@ void LocomotionEngine::requestSitting() noexcept {
         state_ == LocomotionState::kLocomotion) {
         return;
     }
-    beginPostureTransition(false, true);
+    beginPostureTransition(false);
 }
 
 void LocomotionEngine::setVelocityCommand(const Point3D& linearVel, const Point3D& angularVel) noexcept {
@@ -493,10 +493,9 @@ void LocomotionEngine::setBodyPoseCommand(const BodyPoseCommand& pose) noexcept 
     userBodyPose_ = pose;
 }
 
-void LocomotionEngine::setImuOrientation(double rollRad, double pitchRad, double yawRad) noexcept {
+void LocomotionEngine::setImuOrientation(double rollRad, double pitchRad, double /*yawRad*/) noexcept {
     imuRoll_ = rollRad;
     imuPitch_ = pitchRad;
-    imuYaw_ = yawRad;
 }
 
 void LocomotionEngine::setJointFeedbackValid(bool valid) noexcept {
@@ -638,8 +637,10 @@ void LocomotionEngine::updateLocomotion(double dt) noexcept {
         gaitScheduler_.clampVelocityForStepRadius(activeLinVel, activeAngVel, currentFeet);
     }
 
-    // 1. Advance continuous gait scheduler
-    gaitScheduler_.update(dt);
+    // 1. Advance continuous gait scheduler only while moving, finishing airborne legs, or centering.
+    if (!pauseMotion || !allLegsInStance || anyLegNeedsCentering) {
+        gaitScheduler_.update(dt);
+    }
 
     // 2. Update each leg controller in nominal frame
     auto computeTerrainAwareTarget = [this, &activeLinVel, &activeAngVel](size_t legIdx) -> Point3D {

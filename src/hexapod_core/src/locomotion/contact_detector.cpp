@@ -42,8 +42,8 @@ bool ContactDetector::detectObstacle(const Leg& leg, double swingElapsedTime, do
         return false;
     }
 
-    // Obstacle reflex is monitored during ascending / advancing swing
-    if (swingElapsedTime >= apexTimeSec) {
+    // Blanking window: avoid false positives during early liftoff acceleration
+    if (swingElapsedTime < config_.minSwingDurationSec || swingElapsedTime >= apexTimeSec) {
         return false;
     }
 

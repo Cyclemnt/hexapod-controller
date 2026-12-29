@@ -33,7 +33,7 @@ LegMounting HexapodGeometry::getLegMountingByIndex(uint8_t legIndex) noexcept {
         case 5:
             return createMountingFromAngle(kAngleFrontRight);
         default:
-            return createMountingFromAngle(0.0);
+            return LegMounting{};
     }
 }
 

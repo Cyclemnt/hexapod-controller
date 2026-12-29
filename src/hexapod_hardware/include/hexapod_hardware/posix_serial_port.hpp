@@ -27,6 +27,8 @@ public:
     [[nodiscard]] size_t readBytes(std::span<uint8_t> buffer, uint32_t timeoutMs);
     void flush() noexcept;
 
+    [[nodiscard]] static bool isSupportedBaudrate(uint32_t baudrate) noexcept;
+
 private:
     int fd_{-1};
 };

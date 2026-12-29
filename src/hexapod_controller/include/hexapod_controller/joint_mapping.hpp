@@ -3,7 +3,6 @@
 
 #include <array>
 #include <cstddef>
-#include <string>
 #include <string_view>
 
 #include "hexapod_core/kinematics/joint_types.hpp"
@@ -27,11 +26,9 @@ public:
     static constexpr size_t kNumJoints = 18;
 
     UrdfJointMapper() noexcept;
-    explicit UrdfJointMapper(const std::array<LegJointConfig, kNumLegs>& legConfigs) noexcept;
 
     [[nodiscard]] std::array<double, kNumJoints> mapToUrdf(
         const std::array<core::LegJointAngles, kNumLegs>& kinematicAngles) const noexcept;
-    [[nodiscard]] static const std::array<std::string, kNumJoints>& getJointNames() noexcept;
     [[nodiscard]] static int findJointIndex(std::string_view jointName) noexcept;
 
     [[nodiscard]] double mapPositionFromUrdf(size_t legIndex, size_t jointInLeg, double urdfPosition) const noexcept;
@@ -39,9 +36,10 @@ public:
     [[nodiscard]] double mapEffortFromUrdf(size_t legIndex, size_t jointInLeg, double urdfEffort) const noexcept;
 
     void setLegConfig(size_t legIndex, const LegJointConfig& config) noexcept;
-    [[nodiscard]] const LegJointConfig& getLegConfig(size_t legIndex) const;
 
 private:
+    [[nodiscard]] const JointAxisConfig* selectAxis(size_t legIndex, size_t jointInLeg) const noexcept;
+
     std::array<LegJointConfig, kNumLegs> legConfigs_{};
 };
 

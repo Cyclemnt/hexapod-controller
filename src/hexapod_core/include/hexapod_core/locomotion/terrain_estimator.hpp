@@ -35,7 +35,7 @@ public:
 
     // Estimates terrain plane from stance foot coordinates and fuses with IMU orientation
     [[nodiscard]] TerrainEstimate estimate(std::span<const Point3D> stanceFeetBodyFrame,
-                                          double imuRoll = 0.0, double imuPitch = 0.0, double imuYaw = 0.0) const noexcept;
+                                          double imuRoll = 0.0, double imuPitch = 0.0) const noexcept;
 
     [[nodiscard]] const TerrainEstimatorConfig& getConfig() const noexcept { return config_; }
     void setConfig(const TerrainEstimatorConfig& config) noexcept { config_ = config; }

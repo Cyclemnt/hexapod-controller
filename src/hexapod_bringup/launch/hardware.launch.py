@@ -65,18 +65,21 @@ def _create_locomotion_node(context):
 def _create_imu_node(context):
     hw_params_path = LaunchConfiguration('hardware_params_file').perform(context)
     with open(hw_params_path, 'r', encoding='utf-8') as f:
-        hw_cfg = yaml.safe_load(f) or {}
+        loaded = yaml.safe_load(f)
+    hw_cfg = loaded if isinstance(loaded, dict) else {}
 
-    imu_cfg = hw_cfg.get('imu', {})
+    raw_imu_cfg = hw_cfg.get('imu')
+    imu_cfg = raw_imu_cfg if isinstance(raw_imu_cfg, dict) else {}
+    raw_mount_rpy = imu_cfg.get('mount_rpy_deg')
+    mount_rpy = raw_mount_rpy if isinstance(raw_mount_rpy, (list, tuple)) else [0.0, 0.0, 0.0]
+
     imu_params = {
         'use_sim_time': False,
         'i2c_device': str(imu_cfg.get('i2c_device', '/dev/i2c-1')),
-        'i2c_address': int(imu_cfg.get('i2c_address', 0x28)),
+        'i2c_address': int(str(imu_cfg.get('i2c_address', 0x28)), 0),
         'frame_id': str(imu_cfg.get('frame_id', 'base_link')),
         'publish_rate_hz': float(imu_cfg.get('publish_rate_hz', 100.0)),
-        'mount_rpy_deg': [
-            float(v) for v in imu_cfg.get('mount_rpy_deg', [0.0, 0.0, 0.0])
-        ],
+        'mount_rpy_deg': [float(v) for v in mount_rpy],
     }
 
     return [
@@ -92,7 +95,6 @@ def _create_imu_node(context):
 def generate_launch_description():
     pkg_hexapod_bringup = get_package_share_directory('hexapod_bringup')
     pkg_hexapod_description = get_package_share_directory('hexapod_description')
-    pkg_hexapod_controller = get_package_share_directory('hexapod_controller')
 
     default_hardware_params = os.path.join(
         pkg_hexapod_bringup, 'config', 'hardware_params.yaml'

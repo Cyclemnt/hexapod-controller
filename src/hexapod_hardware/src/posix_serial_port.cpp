@@ -1,8 +1,10 @@
 #include "hexapod_hardware/posix_serial_port.hpp"
 
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <fcntl.h>
+#include <limits>
 #include <poll.h>
 #include <termios.h>
 #include <unistd.h>
@@ -56,6 +58,10 @@ PosixSerialPort& PosixSerialPort::operator=(PosixSerialPort&& other) noexcept {
         fd_ = std::exchange(other.fd_, -1);
     }
     return *this;
+}
+
+bool PosixSerialPort::isSupportedBaudrate(uint32_t baudrate) noexcept {
+    return toPosixBaudrate(baudrate) != B0;
 }
 
 bool PosixSerialPort::open(const std::string& device, uint32_t baudrate) {
@@ -140,9 +146,12 @@ bool PosixSerialPort::writeBytes(std::span<const uint8_t> data) {
             if (now >= deadline) {
                 return false;
             }
-            const auto remainingMs = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count();
+            const auto remainingMs = std::clamp<int64_t>(
+                std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count(),
+                0,
+                std::numeric_limits<int>::max());
             struct pollfd pfd{fd_, POLLOUT, 0};
-            const int pr = ::poll(&pfd, 1, static_cast<int>(remainingMs > 0 ? remainingMs : 1));
+            const int pr = ::poll(&pfd, 1, static_cast<int>(remainingMs));
             if (pr < 0 && errno == EINTR) {
                 continue;
             }
@@ -169,10 +178,13 @@ size_t PosixSerialPort::readBytes(std::span<uint8_t> buffer, uint32_t timeoutMs)
         if (now >= deadline) {
             break;
         }
-        const auto remainingMs = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count();
+        const auto remainingMs = std::clamp<int64_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count(),
+            0,
+            std::numeric_limits<int>::max());
 
         struct pollfd pfd{fd_, POLLIN, 0};
-        const int ready = ::poll(&pfd, 1, static_cast<int>(remainingMs > 0 ? remainingMs : 1));
+        const int ready = ::poll(&pfd, 1, static_cast<int>(remainingMs));
         if (ready < 0) {
             if (errno == EINTR) {
                 continue;

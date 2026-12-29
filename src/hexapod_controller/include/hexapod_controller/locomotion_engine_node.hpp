@@ -45,6 +45,9 @@ private:
     void handleSitService(
         const std::shared_ptr<std_srvs::srv::Trigger::Request> request,
         std::shared_ptr<std_srvs::srv::Trigger::Response> response);
+    void handlePostureService(
+        bool toStanding,
+        std::shared_ptr<std_srvs::srv::Trigger::Response> response);
 
     // ROS communications
     rclcpp::Publisher<std_msgs::msg::Float64MultiArray>::SharedPtr commandPublisher_{};

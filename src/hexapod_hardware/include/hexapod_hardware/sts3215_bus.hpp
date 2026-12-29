@@ -102,6 +102,7 @@ public:
 
 private:
     [[nodiscard]] bool drainEcho(size_t txLength);
+    [[nodiscard]] bool sendBroadcastWrite(size_t txLength);
     [[nodiscard]] bool sendAndReceiveStatus(uint8_t id, size_t txLength, size_t expectedParamLen,
                                             std::span<uint8_t> outParams,
                                             bool allowErrorStatus = false,

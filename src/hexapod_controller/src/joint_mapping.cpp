@@ -1,24 +1,11 @@
-#include <cmath>
-
 #include "hexapod_controller/joint_mapping.hpp"
+
+#include <cmath>
 
 namespace hexapod::controller {
 
-namespace {
-
-const std::array<std::string, 18> kJointNames = {
-    "leg_0_coxa_joint", "leg_0_femur_joint", "leg_0_tibia_joint",
-    "leg_1_coxa_joint", "leg_1_femur_joint", "leg_1_tibia_joint",
-    "leg_2_coxa_joint", "leg_2_femur_joint", "leg_2_tibia_joint",
-    "leg_3_coxa_joint", "leg_3_femur_joint", "leg_3_tibia_joint",
-    "leg_4_coxa_joint", "leg_4_femur_joint", "leg_4_tibia_joint",
-    "leg_5_coxa_joint", "leg_5_femur_joint", "leg_5_tibia_joint"
-};
-
-}  // namespace
-
 UrdfJointMapper::UrdfJointMapper() noexcept {
-    for (size_t i = 0; i < 6; ++i) {
+    for (size_t i = 0; i < kNumLegs; ++i) {
         legConfigs_[i] = LegJointConfig{
             .coxa = JointAxisConfig{.multiplier = -1.0, .offsetRad = 0.0},
             .femur = JointAxisConfig{.multiplier = 1.0, .offsetRad = 0.0},
@@ -27,7 +14,22 @@ UrdfJointMapper::UrdfJointMapper() noexcept {
     }
 }
 
-UrdfJointMapper::UrdfJointMapper(const std::array<LegJointConfig, kNumLegs>& legConfigs) noexcept : legConfigs_(legConfigs) {}
+const JointAxisConfig* UrdfJointMapper::selectAxis(size_t legIndex, size_t jointInLeg) const noexcept {
+    if (legIndex >= kNumLegs) {
+        return nullptr;
+    }
+    const auto& config = legConfigs_[legIndex];
+    switch (jointInLeg) {
+        case 0:
+            return &config.coxa;
+        case 1:
+            return &config.femur;
+        case 2:
+            return &config.tibia;
+        default:
+            return nullptr;
+    }
+}
 
 std::array<double, UrdfJointMapper::kNumJoints> UrdfJointMapper::mapToUrdf(
     const std::array<core::LegJointAngles, kNumLegs>& kinematicAngles) const noexcept {
@@ -41,10 +43,6 @@ std::array<double, UrdfJointMapper::kNumJoints> UrdfJointMapper::mapToUrdf(
         urdfAngles[leg * 3 + 2] = config.tibia.multiplier * angles.tibia + config.tibia.offsetRad;
     }
     return urdfAngles;
-}
-
-const std::array<std::string, UrdfJointMapper::kNumJoints>& UrdfJointMapper::getJointNames() noexcept {
-    return kJointNames;
 }
 
 int UrdfJointMapper::findJointIndex(std::string_view jointName) noexcept {
@@ -70,46 +68,33 @@ int UrdfJointMapper::findJointIndex(std::string_view jointName) noexcept {
 }
 
 double UrdfJointMapper::mapPositionFromUrdf(size_t legIndex, size_t jointInLeg, double urdfPosition) const noexcept {
-    if (legIndex >= 6) {
-        return urdfPosition;
+    const JointAxisConfig* axis = selectAxis(legIndex, jointInLeg);
+    if (axis == nullptr || std::abs(axis->multiplier) < 1e-6) {
+        return 0.0;
     }
-    const auto& config = legConfigs_[legIndex];
-    const JointAxisConfig& axis = (jointInLeg == 0) ? config.coxa : (jointInLeg == 1 ? config.femur : config.tibia);
-    if (std::abs(axis.multiplier) < 1e-6) {
-        return urdfPosition;
-    }
-    return (urdfPosition - axis.offsetRad) / axis.multiplier;
+    return (urdfPosition - axis->offsetRad) / axis->multiplier;
 }
 
 double UrdfJointMapper::mapVelocityFromUrdf(size_t legIndex, size_t jointInLeg, double urdfVelocity) const noexcept {
-    if (legIndex >= 6) {
-        return urdfVelocity;
+    const JointAxisConfig* axis = selectAxis(legIndex, jointInLeg);
+    if (axis == nullptr || std::abs(axis->multiplier) < 1e-6) {
+        return 0.0;
     }
-    const auto& config = legConfigs_[legIndex];
-    const JointAxisConfig& axis = (jointInLeg == 0) ? config.coxa : (jointInLeg == 1 ? config.femur : config.tibia);
-    if (std::abs(axis.multiplier) < 1e-6) {
-        return urdfVelocity;
-    }
-    return urdfVelocity / axis.multiplier;
+    return urdfVelocity / axis->multiplier;
 }
 
 double UrdfJointMapper::mapEffortFromUrdf(size_t legIndex, size_t jointInLeg, double urdfEffort) const noexcept {
-    if (legIndex >= 6) {
-        return urdfEffort;
+    const JointAxisConfig* axis = selectAxis(legIndex, jointInLeg);
+    if (axis == nullptr || std::abs(axis->multiplier) < 1e-6) {
+        return 0.0;
     }
-    const auto& config = legConfigs_[legIndex];
-    const JointAxisConfig& axis = (jointInLeg == 0) ? config.coxa : (jointInLeg == 1 ? config.femur : config.tibia);
-    return urdfEffort * axis.multiplier;
+    return urdfEffort * axis->multiplier;
 }
 
 void UrdfJointMapper::setLegConfig(size_t legIndex, const LegJointConfig& config) noexcept {
     if (legIndex < kNumLegs) {
         legConfigs_[legIndex] = config;
     }
-}
-
-const LegJointConfig& UrdfJointMapper::getLegConfig(size_t legIndex) const {
-    return legConfigs_.at(legIndex);
 }
 
 }  // namespace hexapod::controller

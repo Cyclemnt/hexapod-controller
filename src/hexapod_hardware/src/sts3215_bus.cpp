@@ -21,7 +21,25 @@ bool Sts3215Bus::drainEcho(size_t txLength) {
         static_cast<uint32_t>(std::max<size_t>(2U, (txLength + 29U) / 30U)));
     const size_t nEcho = serialPort_.readBytes(
         std::span<uint8_t>(rxBuffer_.data(), txLength), echoTimeoutMs);
-    return nEcho == txLength;
+    if (nEcho != txLength) {
+        return false;
+    }
+    return std::equal(txBuffer_.begin(),
+                      txBuffer_.begin() + static_cast<std::ptrdiff_t>(txLength),
+                      rxBuffer_.begin());
+}
+
+bool Sts3215Bus::sendBroadcastWrite(size_t txLength) {
+    lastErrorId_ = 0;
+    lastErrorFlags_ = 0;
+    if (!serialPort_.isOpen() || txLength == 0) {
+        return false;
+    }
+    serialPort_.flush();
+    if (!serialPort_.writeBytes(std::span<const uint8_t>(txBuffer_.data(), txLength))) {
+        return false;
+    }
+    return drainEcho(txLength);
 }
 
 bool Sts3215Bus::sendAndReceiveStatus(uint8_t id, size_t txLength, size_t expectedParamLen,
@@ -162,15 +180,7 @@ bool Sts3215Bus::configureMotionProfile(uint8_t id, uint8_t accel, uint16_t goal
 bool Sts3215Bus::writeByte(uint8_t id, uint8_t regAddr, uint8_t value, uint32_t timeoutOverrideMs) {
     const size_t txLen = Sts3215Protocol::encodeWriteByte(id, regAddr, value, txBuffer_);
     if (id == Sts3215Protocol::kBroadcastId) {
-        if (!serialPort_.isOpen() || txLen == 0) {
-            return false;
-        }
-        serialPort_.flush();
-        if (!serialPort_.writeBytes(std::span<const uint8_t>(txBuffer_.data(), txLen))) {
-            return false;
-        }
-        (void)drainEcho(txLen);
-        return true;
+        return sendBroadcastWrite(txLen);
     }
     return sendAndReceiveStatus(id, txLen, 0, {}, false, nullptr, timeoutOverrideMs);
 }
@@ -178,15 +188,7 @@ bool Sts3215Bus::writeByte(uint8_t id, uint8_t regAddr, uint8_t value, uint32_t 
 bool Sts3215Bus::writeWord(uint8_t id, uint8_t regAddr, uint16_t value, uint32_t timeoutOverrideMs) {
     const size_t txLen = Sts3215Protocol::encodeWriteWord(id, regAddr, value, txBuffer_);
     if (id == Sts3215Protocol::kBroadcastId) {
-        if (!serialPort_.isOpen() || txLen == 0) {
-            return false;
-        }
-        serialPort_.flush();
-        if (!serialPort_.writeBytes(std::span<const uint8_t>(txBuffer_.data(), txLen))) {
-            return false;
-        }
-        (void)drainEcho(txLen);
-        return true;
+        return sendBroadcastWrite(txLen);
     }
     return sendAndReceiveStatus(id, txLen, 0, {}, false, nullptr, timeoutOverrideMs);
 }
@@ -226,11 +228,7 @@ bool Sts3215Bus::syncWriteGoalPositions(std::span<const uint8_t> servoIds,
         return false;
     }
 
-    if (!serialPort_.writeBytes(std::span<const uint8_t>(txBuffer_.data(), txLen))) {
-        return false;
-    }
-    (void)drainEcho(txLen);
-    return true;
+    return sendBroadcastWrite(txLen);
 }
 
 bool Sts3215Bus::syncWriteJointPositions(std::span<const ServoJointConfig> joints,
@@ -455,7 +453,6 @@ bool Sts3215Bus::syncReadJointStates(std::span<const ServoJointConfig> joints,
 }
 
 bool Sts3215Bus::readServoHealth(uint8_t id, ServoHealth& outHealth) {
-    outHealth = ServoHealth{};
     std::array<uint8_t, Sts3215Protocol::kHealthBlockLength> params{};
     const size_t txLen = Sts3215Protocol::encodeRead(
         id, Sts3215Protocol::kRegPresentVoltage, Sts3215Protocol::kHealthBlockLength, txBuffer_);

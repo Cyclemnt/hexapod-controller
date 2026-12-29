@@ -9,8 +9,7 @@ TerrainEstimator::TerrainEstimator(const TerrainEstimatorConfig& config) noexcep
     : config_(config) {}
 
 TerrainEstimate TerrainEstimator::estimate(std::span<const Point3D> stanceFeetBodyFrame,
-                                           double imuRoll, double imuPitch, double imuYaw) const noexcept {
-    (void)imuYaw;  // Yaw does not tilt the gravity vector relative to planar slopes
+                                           double imuRoll, double imuPitch) const noexcept {
     TerrainEstimate result{};
     result.c = -config_.nominalHeight;
 

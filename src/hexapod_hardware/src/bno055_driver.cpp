@@ -53,7 +53,7 @@ bool Bno055Driver::initialize() {
     if (!i2cBus_.writeRegister(kRegPwrMode, kPwrNormal)) {
         return false;
     }
-    sleepMs(10);
+    sleepMs(modeSwitchDelayMs_ > 0 ? 10 : 0);
 
     // 3. Units: m/s^2 (100 LSB), deg/s (16 LSB), quaternion (16384 LSB), Windows orientation (bit 7 = 0).
     // Keep kUnitSelDefault = 0x00 unchanged so sign conventions stay aligned with mount_rpy_deg in Bno055ImuNode.

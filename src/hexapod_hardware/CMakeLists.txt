@@ -51,7 +51,6 @@ add_executable(bno055_imu_node
 target_link_libraries(bno055_imu_node ${PROJECT_NAME})
 ament_target_dependencies(bno055_imu_node
   rclcpp
-  sensor_msgs
 )
 
 pluginlib_export_plugin_description_file(hardware_interface hexapod_hardware.xml)

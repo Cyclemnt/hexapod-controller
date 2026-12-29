@@ -18,9 +18,8 @@ void LegLocomotionController::setConfig(const LegLocomotionConfig& config) noexc
     contactDetector_.setConfig(config.contactConfig);
 }
 
-void LegLocomotionController::enterStance(const Point3D& position, bool earlyTouchdown) noexcept {
+void LegLocomotionController::enterStance(const Point3D& position) noexcept {
     state_ = LegState::kStance;
-    earlyTouchdownTriggered_ = earlyTouchdown;
     stancePositionBodyFrame_ = position;
     targetFootBodyFrame_ = position;
 }
@@ -29,16 +28,15 @@ void LegLocomotionController::finishOrProbe(const Point3D& fallbackPos, bool pro
     if (probingEnabled) {
         state_ = LegState::kProbing;
     } else {
-        enterStance(fallbackPos, false);
+        enterStance(fallbackPos);
     }
 }
 
 void LegLocomotionController::forceStance(const Point3D& stancePositionBodyFrame) noexcept {
     swingElapsedTime_ = 0.0;
-    obstacleReflexTriggered_ = false;
     sideBlocked_ = false;
     coxaJamTimer_ = 0.0;
-    enterStance(stancePositionBodyFrame, false);
+    enterStance(stancePositionBodyFrame);
 }
 
 void LegLocomotionController::adjustStanceHeight(double dz) noexcept {
@@ -56,8 +54,6 @@ void LegLocomotionController::initiateSwing(const Point3D& startPositionNominal,
                                             const Point3D& touchdownStanceVelocity) noexcept {
     state_ = LegState::kSwing;
     swingElapsedTime_ = 0.0;
-    earlyTouchdownTriggered_ = false;
-    obstacleReflexTriggered_ = false;
     sideBlocked_ = false;
     coxaJamTimer_ = 0.0;
 
@@ -70,9 +66,6 @@ void LegLocomotionController::update(double dt, const Leg& leg, const Point3D& m
                                      const Point3D& stanceVelocity,
                                      const Point3D& plannedTouchdownTarget,
                                      double swingDurationSec) noexcept {
-    earlyTouchdownTriggered_ = false;
-    obstacleReflexTriggered_ = false;
-
     // Lateral / flank obstacle jam detection via sustained coxa overload + tracking error
     if (config_.contactConfig.enabled) {
         const Joint& coxa = leg.getCoxaJoint();
@@ -108,7 +101,7 @@ void LegLocomotionController::update(double dt, const Leg& leg, const Point3D& m
 
     if (state_ == LegState::kProbing) {
         if (contactDetector_.detectTouchdown(leg, swingElapsedTime_)) {
-            enterStance(measuredFootNominal, true);
+            enterStance(measuredFootNominal);
             return;
         }
 
@@ -117,7 +110,7 @@ void LegLocomotionController::update(double dt, const Leg& leg, const Point3D& m
             : 0.0;
         const double maxProbeTime = trajectoryGen_.getSwingDuration() + extraProbeTime;
         if (swingElapsedTime_ >= maxProbeTime) {
-            enterStance((extraProbeTime > 0.0) ? measuredFootNominal : trajectoryGen_.getTargetPosition(), false);
+            enterStance((extraProbeTime > 0.0) ? measuredFootNominal : trajectoryGen_.getTargetPosition());
             return;
         }
 
@@ -129,7 +122,6 @@ void LegLocomotionController::update(double dt, const Leg& leg, const Point3D& m
     if (state_ == LegState::kSwing &&
         contactDetector_.detectObstacle(leg, swingElapsedTime_, trajectoryGen_.getApexTime())) {
         state_ = LegState::kReflex;
-        obstacleReflexTriggered_ = true;
 
         const TrajectoryPoint curState = trajectoryGen_.evaluate(swingElapsedTime_);
         const double remaining = std::max(0.10, swingDurationSec - swingElapsedTime_);
@@ -155,7 +147,7 @@ void LegLocomotionController::update(double dt, const Leg& leg, const Point3D& m
     // Ground contact during descending phase
     if (swingElapsedTime_ >= trajectoryGen_.getApexTime() &&
         contactDetector_.detectTouchdown(leg, swingElapsedTime_)) {
-        enterStance(measuredFootNominal, true);
+        enterStance(measuredFootNominal);
         return;
     }
 

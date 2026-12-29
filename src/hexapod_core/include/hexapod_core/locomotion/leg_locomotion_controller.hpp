@@ -63,12 +63,10 @@ public:
     [[nodiscard]] const SwingTrajectoryGenerator& getTrajectoryGenerator() const noexcept { return trajectoryGen_; }
     [[nodiscard]] const ContactDetector& getContactDetector() const noexcept { return contactDetector_; }
 
-    [[nodiscard]] bool hasEarlyTouchdownOccurred() const noexcept { return earlyTouchdownTriggered_; }
-    [[nodiscard]] bool hasObstacleReflexOccurred() const noexcept { return obstacleReflexTriggered_; }
     [[nodiscard]] bool isSideBlocked() const noexcept { return sideBlocked_; }
 
 private:
-    void enterStance(const Point3D& position, bool earlyTouchdown) noexcept;
+    void enterStance(const Point3D& position) noexcept;
     void finishOrProbe(const Point3D& fallbackPos, bool probingEnabled) noexcept;
 
     uint8_t legId_{0};
@@ -82,8 +80,6 @@ private:
     Point3D stancePositionBodyFrame_{};
     Point3D targetFootBodyFrame_{};
 
-    bool earlyTouchdownTriggered_{false};
-    bool obstacleReflexTriggered_{false};
     bool sideBlocked_{false};
     double coxaJamTimer_{0.0};
 };

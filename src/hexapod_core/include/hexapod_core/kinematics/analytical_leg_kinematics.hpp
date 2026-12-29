@@ -17,6 +17,13 @@ public:
     [[nodiscard]] std::optional<LegJointAngles> inverseKinematics(const Point3D& targetInLegFrame) const noexcept;
     [[nodiscard]] bool isReachable(const Point3D& targetInLegFrame) const noexcept;
     [[nodiscard]] const LegDimensions& getDimensions() const noexcept { return dimensions_; }
+    [[nodiscard]] double getEffectiveTibiaLength() const noexcept { return effectiveTibiaLength_; }
+    [[nodiscard]] double getMinReach() const noexcept {
+        return std::abs(dimensions_.femurLength - effectiveTibiaLength_);
+    }
+    [[nodiscard]] double getMaxReach() const noexcept {
+        return dimensions_.femurLength + effectiveTibiaLength_;
+    }
 
 private:
     LegDimensions dimensions_{};

@@ -36,7 +36,14 @@ def _create_gazebo_launch(context):
     pkg_ros_gz_sim = get_package_share_directory('ros_gz_sim')
     world_val = LaunchConfiguration('world').perform(context)
     headless_val = LaunchConfiguration('headless').perform(context).strip().lower()
-    flags = '-s -r -v 3' if headless_val == 'true' else '-r -v 3'
+    if headless_val in ('true', '1'):
+        flags = '-s -r -v 3'
+    elif headless_val in ('false', '0'):
+        flags = '-r -v 3'
+    else:
+        raise ValueError(
+            f"Invalid 'headless' launch argument '{headless_val}'; expected true/false/1/0."
+        )
     gz_args = f'{flags} {shlex.quote(world_val)}'
     return [
         IncludeLaunchDescription(

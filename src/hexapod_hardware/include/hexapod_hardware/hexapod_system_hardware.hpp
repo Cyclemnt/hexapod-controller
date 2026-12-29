@@ -3,6 +3,7 @@
 
 #include <array>
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -71,12 +72,25 @@ public:
     [[nodiscard]] bool isSafetyTripped() const noexcept {
         return safetyTripped_.load(std::memory_order_acquire);
     }
-    [[nodiscard]] const ServoHealth& getServoHealth(size_t idx) const noexcept {
+    [[nodiscard]] const ServoHealth& getServoHealth(size_t idx) const {
         return healthStates_.at(idx);
     }
     [[nodiscard]] size_t getTelemetryIndex() const noexcept { return telemetryIndex_; }
 
 private:
+    enum class EchoMode : uint8_t {
+        kAuto = 0,
+        kEnabled = 1,
+        kDisabled = 2
+    };
+
+    enum class ResetSlotState : uint8_t {
+        kIdle = 0,
+        kPending = 1,
+        kExecuting = 2,
+        kDone = 3
+    };
+
     enum class SafetyResetResult : uint8_t {
         kNone = 0,
         kSuccess = 1,
@@ -91,6 +105,9 @@ private:
     void serviceTorqueDisableRt();
     void tripSafetyFault(uint8_t servoId, double voltageV, uint8_t tempC, uint8_t errMask);
     [[nodiscard]] bool disableAllTorque(size_t confirmCount = kNumJoints);
+    [[nodiscard]] bool preloadAndEnableAllTorque(uint32_t timeoutOverrideMs,
+                                                 bool rollbackOnFailure,
+                                                 bool warnOutsideSafeTicks);
     void releaseResources();
 
     PosixSerialPort serialPort_{};
@@ -100,7 +117,7 @@ private:
     uint32_t baudRate_{1000000};
     double maxTorqueNm_{Sts3215Protocol::kDefaultMaxTorqueNm};
     uint32_t readTimeoutMs_{Sts3215Bus::kDefaultTimeoutMs};
-    std::string halfDuplexEchoMode_{"auto"};
+    EchoMode halfDuplexEchoMode_{EchoMode::kAuto};
 
     // Safety thresholds & debounce
     double minVoltageV_{6.5};
@@ -145,11 +162,8 @@ private:
     uint64_t lastProcessedEstopSeq_{0};
     bool estopAwaitingBroadcast_{false};
 
-    std::atomic<uint64_t> resetSafetyReqSeq_{0};
-    std::atomic<uint64_t> resetSafetyDoneSeq_{0};
-    std::atomic<uint64_t> resetSafetyCanceledSeq_{0};
+    std::atomic<ResetSlotState> resetSafetyState_{ResetSlotState::kIdle};
     std::atomic<SafetyResetResult> resetSafetyResult_{SafetyResetResult::kNone};
-    uint64_t lastProcessedResetSeq_{0};
 
     // Broadcast-first, bounded RT torque disable state
     bool broadcastTorqueCutSent_{false};
@@ -178,9 +192,10 @@ private:
     rclcpp::Subscription<std_msgs::msg::Float64MultiArray>::SharedPtr commandWatchdogSub_{};
     std::shared_ptr<realtime_tools::RealtimePublisher<diagnostic_msgs::msg::DiagnosticArray>> diagPublisher_{};
     std::mutex diagExecutorMutex_{};
+    std::condition_variable diagExitCv_{};
     std::shared_ptr<rclcpp::executors::MultiThreadedExecutor> diagExecutor_{};
     std::atomic<bool> diagStopRequested_{false};
-    std::atomic<bool> diagThreadExited_{true};
+    bool diagThreadExited_{true};
     std::jthread diagThread_{};
     rclcpp::Time lastDiagPublishTime_{0, 0, RCL_STEADY_TIME};
 };

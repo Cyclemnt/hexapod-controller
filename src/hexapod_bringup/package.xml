@@ -9,7 +9,6 @@
 
   <buildtool_depend>ament_cmake</buildtool_depend>
 
-  <exec_depend>hexapod_core</exec_depend>
   <exec_depend>hexapod_description</exec_depend>
   <exec_depend>hexapod_controller</exec_depend>
   <exec_depend>hexapod_hardware</exec_depend>

@@ -23,7 +23,22 @@ Bno055ImuNode::Bno055ImuNode(const rclcpp::NodeOptions& options)
         i2cAddress_ = static_cast<uint8_t>(addrParam);
     }
     frameId_ = declare_parameter<std::string>("frame_id", "base_link");
-    publishRateHz_ = declare_parameter<double>("publish_rate_hz", 100.0);
+    const double rawRate = declare_parameter<double>("publish_rate_hz", 100.0);
+    if (!std::isfinite(rawRate) || rawRate <= 0.0) {
+        RCLCPP_WARN(
+            get_logger(),
+            "Invalid parameter 'publish_rate_hz' (%f); expected finite value > 0, using 100.0 Hz.",
+            rawRate);
+        publishRateHz_ = 100.0;
+    } else if (rawRate < 1.0) {
+        RCLCPP_WARN(
+            get_logger(),
+            "Parameter 'publish_rate_hz' (%.3f) below minimum 1.0 Hz; clamping to 1.0 Hz.",
+            rawRate);
+        publishRateHz_ = 1.0;
+    } else {
+        publishRateHz_ = rawRate;
+    }
 
     const auto mountRpy = declare_parameter<std::vector<double>>("mount_rpy_deg", {0.0, 0.0, 0.0});
     if (mountRpy.size() < 3) {
@@ -76,6 +91,7 @@ void Bno055ImuNode::tryInitializeSensor() {
             get_logger(), *get_clock(), 5000,
             "BNO055 initialization failed on '%s' (0x%02X, retrying in %.1f s).",
             i2cDevice_.c_str(), i2cAddress_, delaySec);
+        i2cBus_.close();
         sensorReady_ = false;
         scheduleInitRetry();
         return;
@@ -84,7 +100,6 @@ void Bno055ImuNode::tryInitializeSensor() {
     sensorReady_ = true;
     consecutiveErrors_ = 0;
     retryDelay_ = kInitialRetryDelay;
-    nextInitAttempt_ = {};
     RCLCPP_INFO(get_logger(), "BNO055 IMU initialized on '%s' (0x%02X) at %.1f Hz (frame: %s).",
                 i2cDevice_.c_str(), i2cAddress_, publishRateHz_, frameId_.c_str());
 }

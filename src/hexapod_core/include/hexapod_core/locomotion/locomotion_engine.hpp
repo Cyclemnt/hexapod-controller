@@ -69,10 +69,10 @@ public:
     [[nodiscard]] bool isLocomoting() const noexcept { return state_ == LocomotionState::kLocomotion; }
     [[nodiscard]] bool isTransitioning() const noexcept { return isTransitioning_; }
 
-    [[nodiscard]] const LegLocomotionController& getLegController(size_t legIndex) const noexcept;
-    [[nodiscard]] LegLocomotionController& getLegController(size_t legIndex) noexcept;
-    [[nodiscard]] const Leg& getLeg(size_t legIndex) const noexcept { return legs_.at(legIndex); }
-    [[nodiscard]] Leg& getLeg(size_t legIndex) noexcept { return legs_.at(legIndex); }
+    [[nodiscard]] const LegLocomotionController& getLegController(size_t legIndex) const;
+    [[nodiscard]] LegLocomotionController& getLegController(size_t legIndex);
+    [[nodiscard]] const Leg& getLeg(size_t legIndex) const { return legs_.at(legIndex); }
+    [[nodiscard]] Leg& getLeg(size_t legIndex) { return legs_.at(legIndex); }
 
     [[nodiscard]] const GaitScheduler& getGaitScheduler() const noexcept { return gaitScheduler_; }
     [[nodiscard]] GaitScheduler& getGaitScheduler() noexcept { return gaitScheduler_; }
@@ -93,7 +93,7 @@ private:
     [[nodiscard]] bool areFeetClose(const std::array<Point3D, kNumLegs>& a,
                                     const std::array<Point3D, kNumLegs>& b,
                                     double toleranceM) const noexcept;
-    void beginPostureTransition(bool toStanding, bool skipIfClose) noexcept;
+    void beginPostureTransition(bool toStanding) noexcept;
     void updateTransition(double dt) noexcept;
 
     [[nodiscard]] double computeDefaultMaxApexZ() const noexcept;
@@ -128,7 +128,6 @@ private:
     BodyPoseCommand smoothedUserBodyPose_{};
     double imuRoll_{0.0};
     double imuPitch_{0.0};
-    double imuYaw_{0.0};
 
     double idleTimer_{0.0};
     BodyPoseCommand previousEffPose_{};

@@ -64,18 +64,12 @@ bool PosixI2cBus::writeRegister(uint8_t reg, uint8_t value) {
         return false;
     }
     const std::array<uint8_t, 2> buf{reg, value};
-    size_t totalWritten = 0;
-    while (totalWritten < buf.size()) {
-        const ssize_t n = ::write(fd_, buf.data() + totalWritten, buf.size() - totalWritten);
-        if (n > 0) {
-            totalWritten += static_cast<size_t>(n);
-        } else if (n < 0 && errno == EINTR) {
-            continue;
-        } else {
-            return false;
-        }
-    }
-    return true;
+    ssize_t n = -1;
+    do {
+        n = ::write(fd_, buf.data(), buf.size());
+    } while (n < 0 && errno == EINTR);
+    // On i2c-dev each write() is an atomic I2C transaction; never retry a partial write.
+    return n == static_cast<ssize_t>(buf.size());
 }
 
 bool PosixI2cBus::readRegisters(uint8_t startReg, std::span<uint8_t> outData) {

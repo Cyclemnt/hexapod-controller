@@ -123,7 +123,7 @@ class HexapodTeleopKeyboard(Node):
             self._pending_trigger_label = None
             self._pending_trigger_time = 0.0
 
-        if not client.wait_for_service(timeout_sec=0.5):
+        if not client.service_is_ready():
             print(f'\r[WARN] Service {label} unavailable.', end='\r\n', flush=True)
             return
 
@@ -148,6 +148,21 @@ def get_key(fd, timeout=0.02):
     first = os.read(fd, 1)
     if not first:
         return None
+
+    b0 = first[0]
+    if b0 >= 0xC0:
+        # Read continuation bytes of multi-byte UTF-8 character so it is not split or ignored
+        expected_len = 4 if b0 >= 0xF0 else (3 if b0 >= 0xE0 else 2)
+        buf = bytearray(first)
+        for _ in range(expected_len - 1):
+            r_utf, _, _ = select.select([fd], [], [], 0.01)
+            if not r_utf:
+                break
+            nxt = os.read(fd, 1)
+            if not nxt:
+                break
+            buf.extend(nxt)
+        return buf.decode('utf-8', errors='ignore')
 
     key = first.decode('utf-8', errors='ignore')
     if key == '\x1b':
@@ -184,9 +199,10 @@ def _prompt_estop_confirm(node):
     return 'estop', time.monotonic() + CONFIRM_TIMEOUT_SEC
 
 
-def _prompt_reset_confirm():
+def _prompt_reset_confirm(node):
+    node.send_stop()
     print(
-        f"\r[CONFIRM] Reset safety / restart (/hexapod/reset_safety): "
+        f"\r[CONFIRM] Reset safety / restart (/hexapod/reset_safety, walking stopped): "
         f"re-enables torque at current servo positions. Press 'y' within {CONFIRM_TIMEOUT_SEC:.0f}s "
         f"to confirm, any other key to cancel.",
         end='\r\n',
@@ -285,17 +301,33 @@ def main():
             elif key in (' ', 'x', 'X'):
                 node.send_stop()
             elif key in ('+', '='):
+                old_lin, old_ang = node.linear_speed, node.angular_speed
                 node.linear_speed = min(0.25, node.linear_speed * 1.1)
                 node.angular_speed = min(1.00, node.angular_speed * 1.1)
-                print(f'\rSpeed -> lin: {node.linear_speed:.3f} m/s | '
-                      f'ang: {node.angular_speed:.2f} rad/s     ',
-                      end='\r\n', flush=True)
+                if node.vx != 0.0:
+                    node.vx = node.linear_speed if node.vx > 0.0 else -node.linear_speed
+                if node.vy != 0.0:
+                    node.vy = node.linear_speed if node.vy > 0.0 else -node.linear_speed
+                if node.wz != 0.0:
+                    node.wz = node.angular_speed if node.wz > 0.0 else -node.angular_speed
+                if node.linear_speed != old_lin or node.angular_speed != old_ang:
+                    print(f'\r[INFO] Speed -> lin: {node.linear_speed:.3f} m/s | '
+                          f'ang: {node.angular_speed:.2f} rad/s',
+                          end='\r\n', flush=True)
             elif key == '-':
+                old_lin, old_ang = node.linear_speed, node.angular_speed
                 node.linear_speed = max(0.01, node.linear_speed * 0.9)
                 node.angular_speed = max(0.05, node.angular_speed * 0.9)
-                print(f'\rSpeed -> lin: {node.linear_speed:.3f} m/s | '
-                      f'ang: {node.angular_speed:.2f} rad/s     ',
-                      end='\r\n', flush=True)
+                if node.vx != 0.0:
+                    node.vx = node.linear_speed if node.vx > 0.0 else -node.linear_speed
+                if node.vy != 0.0:
+                    node.vy = node.linear_speed if node.vy > 0.0 else -node.linear_speed
+                if node.wz != 0.0:
+                    node.wz = node.angular_speed if node.wz > 0.0 else -node.angular_speed
+                if node.linear_speed != old_lin or node.angular_speed != old_ang:
+                    print(f'\r[INFO] Speed -> lin: {node.linear_speed:.3f} m/s | '
+                          f'ang: {node.angular_speed:.2f} rad/s',
+                          end='\r\n', flush=True)
             elif key == '1':
                 node.send_stop()
                 node.call_trigger(node.stand_cli, '/hexapod/stand')
@@ -305,7 +337,7 @@ def main():
             elif key in ('k', 'K'):
                 pending_action, pending_action_deadline = _prompt_estop_confirm(node)
             elif key in ('r', 'R'):
-                pending_action, pending_action_deadline = _prompt_reset_confirm()
+                pending_action, pending_action_deadline = _prompt_reset_confirm(node)
     finally:
         if raw_mode:
             try:

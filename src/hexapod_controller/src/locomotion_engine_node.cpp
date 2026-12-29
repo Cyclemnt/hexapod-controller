@@ -29,6 +29,31 @@ void quaternionToEuler(double qx, double qy, double qz, double qw, double& roll,
     yaw = std::atan2(siny_cosp, cosy_cosp);
 }
 
+bool extractValidatedEuler(const geometry_msgs::msg::Quaternion& q,
+                           double& roll, double& pitch, double& yaw,
+                           const char*& errorReason) noexcept {
+    if (!std::isfinite(q.x) || !std::isfinite(q.y) ||
+        !std::isfinite(q.z) || !std::isfinite(q.w)) {
+        errorReason = "NaN or Inf orientation values";
+        return false;
+    }
+
+    const double qNormSq = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
+    const double qNorm = std::sqrt(qNormSq);
+    if (!std::isfinite(qNorm) || qNorm < 1e-6) {
+        errorReason = "zero or invalid quaternion norm";
+        return false;
+    }
+
+    quaternionToEuler(q.x / qNorm, q.y / qNorm, q.z / qNorm, q.w / qNorm,
+                      roll, pitch, yaw);
+    if (!std::isfinite(roll) || !std::isfinite(pitch) || !std::isfinite(yaw)) {
+        errorReason = "computed Euler angles are not finite";
+        return false;
+    }
+    return true;
+}
+
 constexpr uint32_t kAllJointsMask = (1u << 18) - 1u;
 
 }  // namespace
@@ -55,7 +80,18 @@ LocomotionEngineNode::LocomotionEngineNode(const rclcpp::NodeOptions& options)
 
 void LocomotionEngineNode::initParameters() {
     // Control loop & topics
-    controlRateHz_ = declare_parameter<double>("control_rate_hz", controlRateHz_);
+    auto declarePositiveDouble = [this](const char* name, double fallback) -> double {
+        const double val = declare_parameter<double>(name, fallback);
+        if (!std::isfinite(val) || val <= 0.0) {
+            RCLCPP_WARN(get_logger(),
+                        "Invalid parameter '%s' (%f); expected finite value > 0, using %.3f.",
+                        name, val, fallback);
+            return fallback;
+        }
+        return val;
+    };
+
+    controlRateHz_ = declarePositiveDouble("control_rate_hz", controlRateHz_);
 
     commandTopic_ = declare_parameter<std::string>("command_topic", commandTopic_);
     cmdVelTopic_ = declare_parameter<std::string>("cmd_vel_topic", cmdVelTopic_);
@@ -66,20 +102,20 @@ void LocomotionEngineNode::initParameters() {
     odomFrameId_ = declare_parameter<std::string>("odom_frame_id", odomFrameId_);
     baseFrameId_ = declare_parameter<std::string>("base_frame_id", baseFrameId_);
     publishOdomTf_ = declare_parameter<bool>("publish_odom_tf", publishOdomTf_);
-    cmdVelTimeoutSec_ = declare_parameter<double>("cmd_vel_timeout_sec", cmdVelTimeoutSec_);
+    cmdVelTimeoutSec_ = declarePositiveDouble("cmd_vel_timeout_sec", cmdVelTimeoutSec_);
 
     // Stance & posture geometry
     sittingHeight_ = declare_parameter<double>("sitting_height", sittingHeight_);
     standingHeight_ = declare_parameter<double>("standing_height", standingHeight_);
     stanceRadius_ = declare_parameter<double>("stance_radius", stanceRadius_);
-    standingTransitionTimeSec_ = declare_parameter<double>("standing_transition_time_sec", standingTransitionTimeSec_);
+    standingTransitionTimeSec_ = declarePositiveDouble("standing_transition_time_sec", standingTransitionTimeSec_);
     bodyPoseFilterTauSec_ = declare_parameter<double>("body_pose_filter_tau_sec", bodyPoseFilterTauSec_);
     minFootSeparation_ = declare_parameter<double>("min_foot_separation", minFootSeparation_);
     autoStand_ = declare_parameter<bool>("auto_stand", autoStand_);
 
     // Gait parameters
     gaitType_ = declare_parameter<std::string>("gait_type", gaitType_);
-    cyclePeriodSec_ = declare_parameter<double>("cycle_period_sec", cyclePeriodSec_);
+    cyclePeriodSec_ = declarePositiveDouble("cycle_period_sec", cyclePeriodSec_);
     dutyFactor_ = declare_parameter<double>("duty_factor", dutyFactor_);
     maxStepRadius_ = declare_parameter<double>("max_step_radius", maxStepRadius_);
     stepHeight_ = declare_parameter<double>("step_height", stepHeight_);
@@ -98,7 +134,19 @@ void LocomotionEngineNode::initParameters() {
     // Terrain estimation & IMU fusion
     enableTerrainAdaptation_ = declare_parameter<bool>("enable_terrain_adaptation", enableTerrainAdaptation_);
     terrainAttitudeDecayTauSec_ = declare_parameter<double>("terrain_attitude_decay_tau_sec", terrainAttitudeDecayTauSec_);
-    imuWeight_ = declare_parameter<double>("imu_weight", imuWeight_);
+    const double rawImuWeight = declare_parameter<double>("imu_weight", imuWeight_);
+    if (!std::isfinite(rawImuWeight)) {
+        RCLCPP_WARN(get_logger(),
+                    "Invalid parameter 'imu_weight' (%f); expected finite value in [0.0, 1.0], using %.2f.",
+                    rawImuWeight, imuWeight_);
+    } else if (rawImuWeight < 0.0 || rawImuWeight > 1.0) {
+        imuWeight_ = std::clamp(rawImuWeight, 0.0, 1.0);
+        RCLCPP_WARN(get_logger(),
+                    "Parameter 'imu_weight' (%.3f) out of [0.0, 1.0]; clamped to %.2f.",
+                    rawImuWeight, imuWeight_);
+    } else {
+        imuWeight_ = rawImuWeight;
+    }
     maxTiltAngleRad_ = declare_parameter<double>("max_tilt_angle_rad", maxTiltAngleRad_);
     maxComShiftM_ = declare_parameter<double>("max_com_shift_m", maxComShiftM_);
 
@@ -378,6 +426,10 @@ void LocomotionEngineNode::updateAndPublishOdometry(const rclcpp::Time& stamp, d
 
 void LocomotionEngineNode::cmdVelCallback(const geometry_msgs::msg::Twist::SharedPtr msg) {
     if (!std::isfinite(msg->linear.x) || !std::isfinite(msg->linear.y) || !std::isfinite(msg->angular.z)) {
+        RCLCPP_WARN_THROTTLE(
+            get_logger(), *get_clock(), 2000,
+            "Rejected %s message containing NaN or Inf velocity values.",
+            cmdVelTopic_.c_str());
         return;
     }
 
@@ -441,40 +493,15 @@ void LocomotionEngineNode::jointStatesCallback(const sensor_msgs::msg::JointStat
 }
 
 void LocomotionEngineNode::imuCallback(const sensor_msgs::msg::Imu::SharedPtr msg) {
-    if (!std::isfinite(msg->orientation.x) || !std::isfinite(msg->orientation.y) ||
-        !std::isfinite(msg->orientation.z) || !std::isfinite(msg->orientation.w)) {
-        RCLCPP_WARN_THROTTLE(
-            get_logger(), *get_clock(), 2000,
-            "Rejected %s message containing NaN or Inf orientation values.",
-            imuTopic_.c_str());
-        return;
-    }
-
-    const double qNormSq = msg->orientation.x * msg->orientation.x +
-                           msg->orientation.y * msg->orientation.y +
-                           msg->orientation.z * msg->orientation.z +
-                           msg->orientation.w * msg->orientation.w;
-    const double qNorm = std::sqrt(qNormSq);
-    if (!std::isfinite(qNorm) || qNorm < 1e-6) {
-        RCLCPP_WARN_THROTTLE(
-            get_logger(), *get_clock(), 2000,
-            "Rejected %s message with zero or invalid quaternion norm.",
-            imuTopic_.c_str());
-        return;
-    }
-
     double roll = 0.0;
     double pitch = 0.0;
     double yaw = 0.0;
-    quaternionToEuler(msg->orientation.x / qNorm, msg->orientation.y / qNorm,
-                      msg->orientation.z / qNorm, msg->orientation.w / qNorm,
-                      roll, pitch, yaw);
-
-    if (!std::isfinite(roll) || !std::isfinite(pitch) || !std::isfinite(yaw)) {
+    const char* errReason = nullptr;
+    if (!extractValidatedEuler(msg->orientation, roll, pitch, yaw, errReason)) {
         RCLCPP_WARN_THROTTLE(
             get_logger(), *get_clock(), 2000,
-            "Rejected %s message: computed Euler angles are not finite.",
-            imuTopic_.c_str());
+            "Rejected %s message: %s.",
+            imuTopic_.c_str(), errReason);
         return;
     }
 
@@ -486,38 +513,22 @@ void LocomotionEngineNode::imuCallback(const sensor_msgs::msg::Imu::SharedPtr ms
 
 void LocomotionEngineNode::bodyPoseCallback(const geometry_msgs::msg::Pose::SharedPtr msg) {
     if (!std::isfinite(msg->position.x) || !std::isfinite(msg->position.y) ||
-        !std::isfinite(msg->position.z) || !std::isfinite(msg->orientation.x) ||
-        !std::isfinite(msg->orientation.y) || !std::isfinite(msg->orientation.z) ||
-        !std::isfinite(msg->orientation.w)) {
+        !std::isfinite(msg->position.z)) {
         RCLCPP_WARN_THROTTLE(
             get_logger(), *get_clock(), 2000,
-            "Rejected /hexapod/body_pose_cmd message containing NaN or Inf values.");
-        return;
-    }
-
-    const double qNormSq = msg->orientation.x * msg->orientation.x +
-                           msg->orientation.y * msg->orientation.y +
-                           msg->orientation.z * msg->orientation.z +
-                           msg->orientation.w * msg->orientation.w;
-    const double qNorm = std::sqrt(qNormSq);
-    if (!std::isfinite(qNorm) || qNorm < 1e-6) {
-        RCLCPP_WARN_THROTTLE(
-            get_logger(), *get_clock(), 2000,
-            "Rejected /hexapod/body_pose_cmd message with zero or invalid quaternion norm.");
+            "Rejected /hexapod/body_pose_cmd message containing NaN or Inf position values.");
         return;
     }
 
     double roll = 0.0;
     double pitch = 0.0;
     double yaw = 0.0;
-    quaternionToEuler(msg->orientation.x / qNorm, msg->orientation.y / qNorm,
-                      msg->orientation.z / qNorm, msg->orientation.w / qNorm,
-                      roll, pitch, yaw);
-
-    if (!std::isfinite(roll) || !std::isfinite(pitch) || !std::isfinite(yaw)) {
+    const char* errReason = nullptr;
+    if (!extractValidatedEuler(msg->orientation, roll, pitch, yaw, errReason)) {
         RCLCPP_WARN_THROTTLE(
             get_logger(), *get_clock(), 2000,
-            "Rejected /hexapod/body_pose_cmd message: computed Euler angles are not finite.");
+            "Rejected /hexapod/body_pose_cmd message: %s.",
+            errReason);
         return;
     }
 
@@ -532,100 +543,74 @@ void LocomotionEngineNode::bodyPoseCallback(const geometry_msgs::msg::Pose::Shar
     engine_->setBodyPoseCommand(poseCmd);
 }
 
-void LocomotionEngineNode::handleStandService(
-    const std::shared_ptr<std_srvs::srv::Trigger::Request> /*request*/,
+void LocomotionEngineNode::handlePostureService(
+    bool toStanding,
     std::shared_ptr<std_srvs::srv::Trigger::Response> response) {
-    if (seenJointMask_ != kAllJointsMask) {
-        response->success = false;
-        response->message = "Waiting for complete /joint_states feedback (all 18 joints).";
-        RCLCPP_WARN(get_logger(),
-                    "Service /hexapod/stand rejected: joint feedback incomplete (seen_mask=0x%05X/0x%05X).",
-                    static_cast<unsigned int>(seenJointMask_),
-                    static_cast<unsigned int>(kAllJointsMask));
-        return;
-    }
-    if (engine_->isLocomoting()) {
-        response->success = false;
-        response->message = "Robot is already locomoting. Stop the robot first.";
-        RCLCPP_WARN(get_logger(), "Service /hexapod/stand rejected: robot is locomoting.");
-        return;
-    }
-    if (engine_->isTransitioning()) {
-        response->success = false;
-        response->message = "A posture transition is already in progress.";
-        RCLCPP_WARN(get_logger(), "Service /hexapod/stand rejected: transition already in progress.");
-        return;
-    }
-    engine_->setJointFeedbackValid(true);
-    if (startupPosturePending_) {
-        startupPosturePending_ = false;
-        odometry_.reset();
-        engine_->initializePostureFromFeedback(true);
-    } else if (engine_->isStanding()) {
-        response->success = false;
-        response->message = "Robot is already standing.";
-        RCLCPP_WARN(get_logger(), "Service /hexapod/stand rejected: robot is already standing.");
-        return;
-    } else {
-        engine_->requestStanding();
-    }
-    if (engine_->isTransitioning()) {
-        response->success = true;
-        response->message = "Standing transition requested.";
-        RCLCPP_INFO(get_logger(), "Service /hexapod/stand called: standing transition requested.");
-    } else {
-        response->success = true;
-        response->message = "Standing posture reached (already within tolerance).";
-        RCLCPP_INFO(get_logger(), "Service /hexapod/stand called: standing posture reached (already within tolerance).");
-    }
-}
+    const char* serviceName = toStanding ? "/hexapod/stand" : "/hexapod/sit";
+    const char* label = toStanding ? "standing" : "sitting";
+    const char* labelCap = toStanding ? "Standing" : "Sitting";
 
-void LocomotionEngineNode::handleSitService(
-    const std::shared_ptr<std_srvs::srv::Trigger::Request> /*request*/,
-    std::shared_ptr<std_srvs::srv::Trigger::Response> response) {
     if (seenJointMask_ != kAllJointsMask) {
         response->success = false;
         response->message = "Waiting for complete /joint_states feedback (all 18 joints).";
         RCLCPP_WARN(get_logger(),
-                    "Service /hexapod/sit rejected: joint feedback incomplete (seen_mask=0x%05X/0x%05X).",
+                    "Service %s rejected: joint feedback incomplete (seen_mask=0x%05X/0x%05X).",
+                    serviceName,
                     static_cast<unsigned int>(seenJointMask_),
                     static_cast<unsigned int>(kAllJointsMask));
         return;
     }
     if (engine_->isLocomoting()) {
         response->success = false;
-        response->message = "Cannot sit down while locomoting. Stop the robot first.";
-        RCLCPP_WARN(get_logger(), "Service /hexapod/sit rejected: robot is locomoting.");
+        response->message = toStanding
+                                ? "Robot is already locomoting. Stop the robot first."
+                                : "Cannot sit down while locomoting. Stop the robot first.";
+        RCLCPP_WARN(get_logger(), "Service %s rejected: robot is locomoting.", serviceName);
         return;
     }
     if (engine_->isTransitioning()) {
         response->success = false;
         response->message = "A posture transition is already in progress.";
-        RCLCPP_WARN(get_logger(), "Service /hexapod/sit rejected: transition already in progress.");
+        RCLCPP_WARN(get_logger(), "Service %s rejected: transition already in progress.", serviceName);
         return;
     }
     engine_->setJointFeedbackValid(true);
     if (startupPosturePending_) {
         startupPosturePending_ = false;
         odometry_.reset();
-        engine_->initializePostureFromFeedback(false);
-    } else if (engine_->isSitting()) {
+        engine_->initializePostureFromFeedback(toStanding);
+    } else if (toStanding ? engine_->isStanding() : engine_->isSitting()) {
         response->success = false;
-        response->message = "Robot is already sitting.";
-        RCLCPP_WARN(get_logger(), "Service /hexapod/sit rejected: robot is already sitting.");
+        response->message = toStanding ? "Robot is already standing." : "Robot is already sitting.";
+        RCLCPP_WARN(get_logger(), "Service %s rejected: robot is already %s.", serviceName, label);
         return;
+    } else if (toStanding) {
+        engine_->requestStanding();
     } else {
         engine_->requestSitting();
     }
     if (engine_->isTransitioning()) {
         response->success = true;
-        response->message = "Sitting transition requested.";
-        RCLCPP_INFO(get_logger(), "Service /hexapod/sit called: sitting transition requested.");
+        response->message = std::string(labelCap) + " transition requested.";
+        RCLCPP_INFO(get_logger(), "Service %s called: %s transition requested.", serviceName, label);
     } else {
         response->success = true;
-        response->message = "Sitting posture reached (already within tolerance).";
-        RCLCPP_INFO(get_logger(), "Service /hexapod/sit called: sitting posture reached (already within tolerance).");
+        response->message = std::string(labelCap) + " posture reached (already within tolerance).";
+        RCLCPP_INFO(get_logger(), "Service %s called: %s posture reached (already within tolerance).",
+                    serviceName, label);
     }
+}
+
+void LocomotionEngineNode::handleStandService(
+    const std::shared_ptr<std_srvs::srv::Trigger::Request> /*request*/,
+    std::shared_ptr<std_srvs::srv::Trigger::Response> response) {
+    handlePostureService(true, response);
+}
+
+void LocomotionEngineNode::handleSitService(
+    const std::shared_ptr<std_srvs::srv::Trigger::Request> /*request*/,
+    std::shared_ptr<std_srvs::srv::Trigger::Response> response) {
+    handlePostureService(false, response);
 }
 
 }  // namespace hexapod::controller
