@@ -36,13 +36,12 @@ LocomotionEngine::LocomotionEngine(const LocomotionEngineConfig& config) noexcep
     for (size_t i = 0; i < kNumLegs; ++i) {
         const auto mounting = HexapodGeometry::getLegMountingByIndex(static_cast<uint8_t>(i));
         legs_[i] = Leg(
-            static_cast<uint8_t>(i),
             mounting,
             kinematics,
-            Joint(static_cast<uint8_t>(i * 3 + 1), coxaLimits),
-            Joint(static_cast<uint8_t>(i * 3 + 2), femurLimits),
-            Joint(static_cast<uint8_t>(i * 3 + 3), tibiaLimits));
-        legControllers_[i] = LegLocomotionController(static_cast<uint8_t>(i), config_.legConfig);
+            Joint(coxaLimits),
+            Joint(femurLimits),
+            Joint(tibiaLimits));
+        legControllers_[i] = LegLocomotionController(config_.legConfig);
     }
 
     state_ = LocomotionState::kSitting;
@@ -427,38 +426,6 @@ void LocomotionEngine::applyLegTargets(std::array<Point3D, kNumLegs>& targetsBod
     lastTargetsSaturated_ = anySaturated;
 }
 
-Point3D LocomotionEngine::getNominalFootInBody(size_t legIndex) const noexcept {
-    if (legIndex >= kNumLegs) {
-        return Point3D{};
-    }
-    return nominalFeetInBody_[legIndex];
-}
-
-const LegLocomotionController& LocomotionEngine::getLegController(size_t legIndex) const {
-    return legControllers_.at(legIndex);
-}
-
-LegLocomotionController& LocomotionEngine::getLegController(size_t legIndex) {
-    return legControllers_.at(legIndex);
-}
-
-void LocomotionEngine::setConfig(const LocomotionEngineConfig& config) noexcept {
-    config_ = config;
-    if (!std::isfinite(config_.legConfig.swingConfig.maxApexZ)) {
-        config_.legConfig.swingConfig.maxApexZ = computeDefaultMaxApexZ();
-    }
-    terrainEstimator_.setConfig(config_.terrainConfig);
-    for (auto& lc : legControllers_) {
-        lc.setConfig(config_.legConfig);
-    }
-    computeNominalFeet();
-    if (state_ != LocomotionState::kLocomotion) {
-        gaitScheduler_.setConfig(config_.gaitConfig);
-        resetFeetToNominal();
-        resetTerrainFilter();
-    }
-}
-
 void LocomotionEngine::initializePostureFromFeedback(bool autoStand) noexcept {
     beginPostureTransition(autoStand);
 }
@@ -672,7 +639,7 @@ void LocomotionEngine::updateLocomotion(double dt) noexcept {
 
         if (!probingEnabled && gaitScheduler_.hasTouchdownOccurred(i) &&
             !legControllers_[i].isStance() && !legControllers_[i].isReflex()) {
-            const Point3D landingPos = legControllers_[i].getTrajectoryGenerator().getTargetPosition();
+            const Point3D landingPos = legControllers_[i].getPlannedTouchdown();
             legControllers_[i].forceStance(landingPos);
         }
 

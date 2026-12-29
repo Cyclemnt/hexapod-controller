@@ -25,9 +25,6 @@ public:
     // Detects obstacle impact during early / ascending swing
     [[nodiscard]] bool detectObstacle(const Leg& leg, double swingElapsedTime, double apexTimeSec) const noexcept;
 
-    [[nodiscard]] const ContactDetectorConfig& getConfig() const noexcept { return config_; }
-    void setConfig(const ContactDetectorConfig& config) noexcept { config_ = config; }
-
 private:
     ContactDetectorConfig config_{};
 };

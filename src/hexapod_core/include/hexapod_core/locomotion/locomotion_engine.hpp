@@ -70,21 +70,11 @@ public:
     [[nodiscard]] bool isLocomoting() const noexcept { return state_ == LocomotionState::kLocomotion; }
     [[nodiscard]] bool isTransitioning() const noexcept { return isTransitioning_; }
 
-    [[nodiscard]] const LegLocomotionController& getLegController(size_t legIndex) const;
-    [[nodiscard]] LegLocomotionController& getLegController(size_t legIndex);
     [[nodiscard]] const Leg& getLeg(size_t legIndex) const { return legs_.at(legIndex); }
     [[nodiscard]] Leg& getLeg(size_t legIndex) { return legs_.at(legIndex); }
-
-    [[nodiscard]] const GaitScheduler& getGaitScheduler() const noexcept { return gaitScheduler_; }
-    [[nodiscard]] GaitScheduler& getGaitScheduler() noexcept { return gaitScheduler_; }
-
-    [[nodiscard]] const TerrainEstimator& getTerrainEstimator() const noexcept { return terrainEstimator_; }
-    [[nodiscard]] const TerrainEstimate& getLatestTerrainEstimate() const noexcept { return latestTerrainEstimate_; }
-
-    [[nodiscard]] const LocomotionEngineConfig& getConfig() const noexcept { return config_; }
-    void setConfig(const LocomotionEngineConfig& config) noexcept;
-
-    [[nodiscard]] Point3D getNominalFootInBody(size_t legIndex) const noexcept;
+    [[nodiscard]] bool isLegInStance(size_t legIndex) const noexcept {
+        return legIndex < kNumLegs && legControllers_[legIndex].isStance();
+    }
 
 private:
     void computeNominalFeet() noexcept;

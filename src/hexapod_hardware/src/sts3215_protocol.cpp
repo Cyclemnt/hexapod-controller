@@ -37,10 +37,6 @@ size_t Sts3215Protocol::encodePacket(uint8_t id, uint8_t instruction,
     return totalLen;
 }
 
-size_t Sts3215Protocol::encodePing(uint8_t id, std::span<uint8_t> outBuffer) noexcept {
-    return encodePacket(id, kInstPing, {}, outBuffer);
-}
-
 size_t Sts3215Protocol::encodeRead(uint8_t id, uint8_t regAddr, uint8_t readLength,
                                    std::span<uint8_t> outBuffer) noexcept {
     const uint8_t params[2]{regAddr, readLength};

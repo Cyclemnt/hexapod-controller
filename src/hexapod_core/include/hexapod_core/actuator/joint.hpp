@@ -1,8 +1,6 @@
 #ifndef HEXAPOD_CORE_ACTUATOR_JOINT_HPP_
 #define HEXAPOD_CORE_ACTUATOR_JOINT_HPP_
 
-#include <cstdint>
-
 #include "hexapod_core/kinematics/joint_types.hpp"
 
 namespace hexapod::core {
@@ -10,9 +8,7 @@ namespace hexapod::core {
 class Joint {
 public:
     Joint() noexcept = default;
-    Joint(uint8_t id, const JointLimits& limits) noexcept;
-
-    [[nodiscard]] uint8_t getId() const noexcept { return id_; }
+    explicit Joint(const JointLimits& limits) noexcept;
 
     void setTargetAngle(double angleRad) noexcept;
     [[nodiscard]] double getTargetAngle() const noexcept { return targetAngleRad_; }
@@ -25,7 +21,6 @@ public:
     [[nodiscard]] const JointLimits& getLimits() const noexcept { return limits_; }
 
 private:
-    uint8_t id_{0};
     JointLimits limits_{};
 
     double targetAngleRad_{0.0};

@@ -53,8 +53,6 @@ public:
     explicit Sts3215Bus(PosixSerialPort& serialPort,
                         uint32_t timeoutMs = kDefaultTimeoutMs) noexcept;
 
-    // Public utility helper kept for external tests/CLI (not called inside hexapod_hardware).
-    [[nodiscard]] bool ping(uint8_t id);
     [[nodiscard]] bool setTorqueEnable(uint8_t id, bool enable, uint32_t timeoutOverrideMs = 0);
     [[nodiscard]] bool configureMotionProfile(uint8_t id, uint8_t accel = 0,
                                               uint16_t goalTime = 0, uint16_t goalSpeed = 0);
@@ -63,18 +61,9 @@ public:
                                  uint32_t timeoutOverrideMs = 0);
     [[nodiscard]] bool writeWord(uint8_t id, uint8_t regAddr, uint16_t value,
                                  uint32_t timeoutOverrideMs = 0);
-    // Public utility helper kept for external tests/CLI.
-    [[nodiscard]] bool readBytes(uint8_t id, uint8_t regAddr, uint8_t length,
-                                 std::span<uint8_t> outData);
-
     // Writes goal positions (register 42, 2 bytes) for up to 18 servos in a single SyncWrite (0x83) frame.
     [[nodiscard]] bool syncWriteGoalPositions(std::span<const uint8_t> servoIds,
                                               std::span<const uint16_t> goalTicks);
-
-    // Converts joint angles (rad) using per-joint offset/direction and sends SyncWrite (0x83).
-    // Public utility helper kept for external tests/CLI.
-    [[nodiscard]] bool syncWriteJointPositions(std::span<const ServoJointConfig> joints,
-                                               std::span<const double> jointPositionsRad);
 
     // Reads contiguous 6-byte feedback block (registers 56..61) via SyncRead (0x82) with sequential fallback.
     [[nodiscard]] bool syncReadFeedback(std::span<const uint8_t> servoIds,
@@ -94,9 +83,8 @@ public:
     [[nodiscard]] static double rawLoadToJointTorqueNm(uint16_t rawLoad, const ServoJointConfig& cfg) noexcept;
 
     void setHalfDuplexEcho(bool enabled) noexcept { halfDuplexEcho_ = enabled; }
-    [[nodiscard]] bool hasHalfDuplexEcho() const noexcept { return halfDuplexEcho_; }
 
-    // Last status packet error metadata (updated by ping, sendAndReceiveStatus, and syncReadFeedback).
+    // Last status packet error metadata from the most recent bus operation.
     [[nodiscard]] uint8_t getLastErrorId() const noexcept { return lastErrorId_; }
     [[nodiscard]] uint8_t getLastErrorFlags() const noexcept { return lastErrorFlags_; }
 

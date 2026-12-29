@@ -68,16 +68,6 @@ public:
     hardware_interface::return_type write(
         const rclcpp::Time& time, const rclcpp::Duration& period) override;
 
-    [[nodiscard]] const std::array<double, kNumJoints>& getCommands() const noexcept { return hwCommands_; }
-    [[nodiscard]] const std::array<double, kNumJoints>& getPositions() const noexcept { return hwStatesPos_; }
-    [[nodiscard]] bool isSafetyTripped() const noexcept {
-        return safetyTripped_.load(std::memory_order_acquire);
-    }
-    [[nodiscard]] const ServoHealth& getServoHealth(size_t idx) const {
-        return healthStates_.at(idx);
-    }
-    [[nodiscard]] size_t getTelemetryIndex() const noexcept { return telemetryIndex_; }
-
 private:
     enum class EchoMode : uint8_t {
         kAuto = 0,

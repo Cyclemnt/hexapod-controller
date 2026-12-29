@@ -1,8 +1,6 @@
 #ifndef HEXAPOD_CORE_ROBOT_LEG_HPP_
 #define HEXAPOD_CORE_ROBOT_LEG_HPP_
 
-#include <cstdint>
-
 #include "hexapod_core/actuator/joint.hpp"
 #include "hexapod_core/kinematics/analytical_leg_kinematics.hpp"
 #include "hexapod_core/kinematics/joint_types.hpp"
@@ -15,10 +13,8 @@ namespace hexapod::core {
 class Leg {
 public:
     Leg() noexcept = default;
-    Leg(uint8_t id, const LegMounting& mounting, const AnalyticalLegKinematics& kinematics,
+    Leg(const LegMounting& mounting, const AnalyticalLegKinematics& kinematics,
         const Joint& coxaJoint, const Joint& femurJoint, const Joint& tibiaJoint) noexcept;
-
-    [[nodiscard]] uint8_t getId() const noexcept { return id_; }
     [[nodiscard]] const LegMounting& getMounting() const noexcept { return mounting_; }
     [[nodiscard]] const AnalyticalLegKinematics& getKinematics() const noexcept { return kinematics_; }
 
@@ -42,7 +38,6 @@ public:
     [[nodiscard]] LegJointAngles getPresentJointAngles() const noexcept;
 
 private:
-    uint8_t id_{0};
     LegMounting mounting_{};
     Transform3D mountingTransform_{};
     AnalyticalLegKinematics kinematics_{};

@@ -4,10 +4,9 @@
 
 namespace hexapod::core {
 
-Leg::Leg(uint8_t id, const LegMounting& mounting, const AnalyticalLegKinematics& kinematics,
+Leg::Leg(const LegMounting& mounting, const AnalyticalLegKinematics& kinematics,
          const Joint& coxaJoint, const Joint& femurJoint, const Joint& tibiaJoint) noexcept
-    : id_(id),
-      mounting_(mounting),
+    : mounting_(mounting),
       mountingTransform_(mounting.getTransform()),
       kinematics_(kinematics),
       coxaJoint_(coxaJoint),

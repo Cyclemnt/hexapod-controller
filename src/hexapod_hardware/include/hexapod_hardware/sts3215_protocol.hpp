@@ -15,7 +15,6 @@ public:
     static constexpr uint8_t kBroadcastId = 0xFE;
 
     // Protocol 0 instructions
-    static constexpr uint8_t kInstPing = 0x01;
     static constexpr uint8_t kInstRead = 0x02;
     static constexpr uint8_t kInstWrite = 0x03;
     static constexpr uint8_t kInstSyncRead = 0x82;
@@ -50,7 +49,6 @@ public:
                                              std::span<const uint8_t> params,
                                              std::span<uint8_t> outBuffer) noexcept;
 
-    [[nodiscard]] static size_t encodePing(uint8_t id, std::span<uint8_t> outBuffer) noexcept;
     [[nodiscard]] static size_t encodeRead(uint8_t id, uint8_t regAddr, uint8_t readLength,
                                            std::span<uint8_t> outBuffer) noexcept;
     [[nodiscard]] static size_t encodeWriteByte(uint8_t id, uint8_t regAddr, uint8_t value,

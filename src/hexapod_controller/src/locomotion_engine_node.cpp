@@ -64,18 +64,9 @@ LocomotionEngineNode::LocomotionEngineNode(const rclcpp::NodeOptions& options)
     initEngine();
     initInterfaces();
 
-    const auto& scheduler = engine_->getGaitScheduler();
-    const double overlapSec = (scheduler.getConfig().type == core::GaitType::kTripod &&
-                               scheduler.getDutyFactor() > 0.50)
-                                  ? (scheduler.getDutyFactor() - 0.50) * scheduler.getCyclePeriod()
-                                  : 0.0;
     RCLCPP_INFO(get_logger(),
-                "LocomotionEngineNode initialized successfully at %.1f Hz "
-                "(gait: %s, cycle: %.2fs, duty: %.2f, stance: %.2fs, swing: %.2fs, overlap: %.2fs/transfer, "
-                "auto_stand: %s, waiting for /joint_states).",
-                controlRateHz_, gaitType_.c_str(), scheduler.getCyclePeriod(),
-                scheduler.getDutyFactor(), scheduler.getStanceDuration(),
-                scheduler.getSwingDuration(), overlapSec, autoStand_ ? "true" : "false");
+                "LocomotionEngineNode initialized at %.1f Hz (gait: %s, cycle: %.2f s); waiting for joint states.",
+                controlRateHz_, gaitType_.c_str(), cyclePeriodSec_);
 }
 
 void LocomotionEngineNode::initParameters() {
@@ -386,7 +377,7 @@ void LocomotionEngineNode::updateAndPublishOdometry(const rclcpp::Time& stamp, d
     for (size_t i = 0; i < 6; ++i) {
         const core::Point3D footBody = engine_->getLeg(i).getCurrentFootInBodyFrame();
         feetLevelFrame[i] = hasImu_ ? tiltOnly.applyBodyFk(footBody) : footBody;
-        stanceMask[i] = engine_->getLegController(i).isStance();
+        stanceMask[i] = engine_->isLegInStance(i);
     }
 
     if (engine_->isLocomoting()) {

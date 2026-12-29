@@ -13,6 +13,13 @@ from std_srvs.srv import Trigger
 
 
 CONFIRM_TIMEOUT_SEC = 5.0
+MOVEMENT_KEYS = {
+    'z': (1, 0, 0), 's': (-1, 0, 0),
+    'a': (0, 1, 0), 'e': (0, -1, 0),
+    'q': (0, 0, 1), 'd': (0, 0, -1),
+    '\x1b[A': (1, 0, 0), '\x1b[B': (-1, 0, 0),
+    '\x1b[D': (0, 0, 1), '\x1b[C': (0, 0, -1),
+}
 
 HELP_MSG = """
 ===================================================
@@ -77,10 +84,24 @@ class HexapodTeleopKeyboard(Node):
             self.cmd_pub.publish(msg)
 
     def send_stop(self):
-        self.vx = 0.0
-        self.vy = 0.0
-        self.wz = 0.0
+        self.vx = self.vy = self.wz = 0.0
         self.cmd_pub.publish(Twist())
+
+    def adjust_speed(self, factor):
+        old_speeds = (self.linear_speed, self.angular_speed)
+        self.linear_speed = min(0.25, max(0.01, self.linear_speed * factor))
+        self.angular_speed = min(1.00, max(0.05, self.angular_speed * factor))
+
+        if self.vx:
+            self.vx = self.linear_speed if self.vx > 0 else -self.linear_speed
+        if self.vy:
+            self.vy = self.linear_speed if self.vy > 0 else -self.linear_speed
+        if self.wz:
+            self.wz = self.angular_speed if self.wz > 0 else -self.angular_speed
+
+        if old_speeds != (self.linear_speed, self.angular_speed):
+            print(f'\r[INFO] Speed -> lin: {self.linear_speed:.3f} m/s | '
+                  f'ang: {self.angular_speed:.2f} rad/s', end='\r\n', flush=True)
 
     def _on_trigger_response(self, future, label):
         self._estop_futures.discard(future)
@@ -141,74 +162,41 @@ class HexapodTeleopKeyboard(Node):
 
 
 def get_key(fd, timeout=0.02):
-    rlist, _, _ = select.select([fd], [], [], timeout)
-    if not rlist:
+    """Read one key, keeping ANSI arrow-key sequences together."""
+    ready, _, _ = select.select([fd], [], [], timeout)
+    if not ready:
         return ''
 
     first = os.read(fd, 1)
     if not first:
         return None
+    if first != b'\x1b':
+        return first.decode('utf-8', errors='ignore')
 
-    b0 = first[0]
-    if b0 >= 0xC0:
-        # Read continuation bytes of multi-byte UTF-8 character so it is not split or ignored
-        expected_len = 4 if b0 >= 0xF0 else (3 if b0 >= 0xE0 else 2)
-        buf = bytearray(first)
-        for _ in range(expected_len - 1):
-            r_utf, _, _ = select.select([fd], [], [], 0.01)
-            if not r_utf:
-                break
-            nxt = os.read(fd, 1)
-            if not nxt:
-                break
-            buf.extend(nxt)
-        return buf.decode('utf-8', errors='ignore')
-
-    key = first.decode('utf-8', errors='ignore')
-    if key == '\x1b':
-        r2, _, _ = select.select([fd], [], [], 0.01)
-        if r2:
-            second = os.read(fd, 1)
-            if second:
-                key += second.decode('utf-8', errors='ignore')
-                # Consume full CSI/SS3 sequences (e.g. '\x1b[A', '\x1b[21~')
-                # without blocking or leaving trailing digits ('1', '2').
-                if second in (b'[', b'O'):
-                    for _ in range(6):
-                        r_next, _, _ = select.select([fd], [], [], 0.01)
-                        if not r_next:
-                            break
-                        nxt = os.read(fd, 1)
-                        if not nxt:
-                            break
-                        key += nxt.decode('utf-8', errors='ignore')
-                        if 0x40 <= nxt[0] <= 0x7E:
-                            break
-    return key
+    sequence = bytearray(first)
+    while len(sequence) < 6:
+        ready, _, _ = select.select([fd], [], [], 0.005)
+        if not ready:
+            break
+        char = os.read(fd, 1)
+        if not char:
+            break
+        sequence.extend(char)
+        # ANSI CSI/SS3 sequences end with a byte in the range 0x40..0x7e.
+        if len(sequence) >= 3 and 0x40 <= char[0] <= 0x7E:
+            break
+    return sequence.decode('utf-8', errors='ignore')
 
 
-def _prompt_estop_confirm(node):
+def _prompt_safety_confirmation(node, action):
     node.send_stop()
-    print(
-        f"\r[CONFIRM] Hardware E-Stop (/hexapod/estop, walking stopped): "
-        f"disables torque on all 18 servos. Press 'y' within {CONFIRM_TIMEOUT_SEC:.0f}s "
-        f"to confirm, any other key to cancel.",
-        end='\r\n',
-        flush=True,
-    )
-    return 'estop', time.monotonic() + CONFIRM_TIMEOUT_SEC
-
-
-def _prompt_reset_confirm(node):
-    node.send_stop()
-    print(
-        f"\r[CONFIRM] Reset safety / restart (/hexapod/reset_safety, walking stopped): "
-        f"re-enables torque at current servo positions. Press 'y' within {CONFIRM_TIMEOUT_SEC:.0f}s "
-        f"to confirm, any other key to cancel.",
-        end='\r\n',
-        flush=True,
-    )
-    return 'reset_safety', time.monotonic() + CONFIRM_TIMEOUT_SEC
+    if action == 'estop':
+        label = 'Hardware E-Stop (/hexapod/estop): torque will be disabled on all 18 servos.'
+    else:
+        label = 'Reset safety (/hexapod/reset_safety): torque will be re-enabled at current positions.'
+    print(f'\r[CONFIRM] {label} Press y within {CONFIRM_TIMEOUT_SEC:.0f}s to confirm; any other key cancels.',
+          end='\r\n', flush=True)
+    return action, time.monotonic() + CONFIRM_TIMEOUT_SEC
 
 
 def main():
@@ -283,51 +271,20 @@ def main():
                     if key in (' ', 'x', 'X'):
                         node.send_stop()
                     elif action == 'reset_safety' and key in ('k', 'K'):
-                        pending_action, pending_action_deadline = _prompt_estop_confirm(node)
+                        pending_action, pending_action_deadline = _prompt_safety_confirmation(node, 'estop')
                 continue
 
-            if key in ('z', 'Z', '\x1b[A'):
-                node.vx, node.vy, node.wz = node.linear_speed, 0.0, 0.0
-            elif key in ('s', 'S', '\x1b[B'):
-                node.vx, node.vy, node.wz = -node.linear_speed, 0.0, 0.0
-            elif key in ('a', 'A'):
-                node.vx, node.vy, node.wz = 0.0, node.linear_speed, 0.0
-            elif key in ('e', 'E'):
-                node.vx, node.vy, node.wz = 0.0, -node.linear_speed, 0.0
-            elif key in ('q', 'Q', '\x1b[D'):
-                node.vx, node.vy, node.wz = 0.0, 0.0, node.angular_speed
-            elif key in ('d', 'D', '\x1b[C'):
-                node.vx, node.vy, node.wz = 0.0, 0.0, -node.angular_speed
+            movement = MOVEMENT_KEYS.get(key if key.startswith('\x1b') else key.lower())
+            if movement is not None:
+                node.vx = movement[0] * node.linear_speed
+                node.vy = movement[1] * node.linear_speed
+                node.wz = movement[2] * node.angular_speed
             elif key in (' ', 'x', 'X'):
                 node.send_stop()
             elif key in ('+', '='):
-                old_lin, old_ang = node.linear_speed, node.angular_speed
-                node.linear_speed = min(0.25, node.linear_speed * 1.1)
-                node.angular_speed = min(1.00, node.angular_speed * 1.1)
-                if node.vx != 0.0:
-                    node.vx = node.linear_speed if node.vx > 0.0 else -node.linear_speed
-                if node.vy != 0.0:
-                    node.vy = node.linear_speed if node.vy > 0.0 else -node.linear_speed
-                if node.wz != 0.0:
-                    node.wz = node.angular_speed if node.wz > 0.0 else -node.angular_speed
-                if node.linear_speed != old_lin or node.angular_speed != old_ang:
-                    print(f'\r[INFO] Speed -> lin: {node.linear_speed:.3f} m/s | '
-                          f'ang: {node.angular_speed:.2f} rad/s',
-                          end='\r\n', flush=True)
+                node.adjust_speed(1.1)
             elif key == '-':
-                old_lin, old_ang = node.linear_speed, node.angular_speed
-                node.linear_speed = max(0.01, node.linear_speed * 0.9)
-                node.angular_speed = max(0.05, node.angular_speed * 0.9)
-                if node.vx != 0.0:
-                    node.vx = node.linear_speed if node.vx > 0.0 else -node.linear_speed
-                if node.vy != 0.0:
-                    node.vy = node.linear_speed if node.vy > 0.0 else -node.linear_speed
-                if node.wz != 0.0:
-                    node.wz = node.angular_speed if node.wz > 0.0 else -node.angular_speed
-                if node.linear_speed != old_lin or node.angular_speed != old_ang:
-                    print(f'\r[INFO] Speed -> lin: {node.linear_speed:.3f} m/s | '
-                          f'ang: {node.angular_speed:.2f} rad/s',
-                          end='\r\n', flush=True)
+                node.adjust_speed(0.9)
             elif key == '1':
                 node.send_stop()
                 node.call_trigger(node.stand_cli, '/hexapod/stand')
@@ -335,9 +292,9 @@ def main():
                 node.send_stop()
                 node.call_trigger(node.sit_cli, '/hexapod/sit')
             elif key in ('k', 'K'):
-                pending_action, pending_action_deadline = _prompt_estop_confirm(node)
+                pending_action, pending_action_deadline = _prompt_safety_confirmation(node, 'estop')
             elif key in ('r', 'R'):
-                pending_action, pending_action_deadline = _prompt_reset_confirm(node)
+                pending_action, pending_action_deadline = _prompt_safety_confirmation(node, 'reset_safety')
     finally:
         if raw_mode:
             try:

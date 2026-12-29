@@ -97,72 +97,6 @@ bool Sts3215Bus::sendAndReceiveStatus(uint8_t id, size_t txLength, size_t expect
     return (consumed > 0 && paramLen == expectedParamLen && (allowErrorStatus || err == 0));
 }
 
-bool Sts3215Bus::ping(uint8_t id) {
-    lastErrorId_ = id;
-    lastErrorFlags_ = 0;
-
-    if (!serialPort_.isOpen()) {
-        return false;
-    }
-
-    const size_t txLen = Sts3215Protocol::encodePing(id, txBuffer_);
-    if (txLen == 0) {
-        return false;
-    }
-
-    serialPort_.flush();
-    if (!serialPort_.writeBytes(std::span<const uint8_t>(txBuffer_.data(), txLen))) {
-        return false;
-    }
-
-    if (halfDuplexEcho_) {
-        if (!drainEcho(txLen)) {
-            return false;
-        }
-        const size_t nRead = serialPort_.readBytes(std::span<uint8_t>(rxBuffer_.data(), 6), timeoutMs_);
-        if (nRead < 6) {
-            return false;
-        }
-        uint8_t rxId = 0;
-        uint8_t err = 0;
-        size_t paramLen = 0;
-        const size_t consumed = Sts3215Protocol::decodeStatusPacket(
-            std::span<const uint8_t>(rxBuffer_.data(), nRead), id, rxId, err, {}, paramLen);
-        if (consumed > 0) {
-            lastErrorId_ = rxId;
-            lastErrorFlags_ = err;
-        }
-        return (consumed > 0 && err == 0 && paramLen == 0);
-    }
-
-    // Auto-detect half-duplex TX/RX echo (6-byte echo + 6-byte status = 12 bytes)
-    const size_t nRead = serialPort_.readBytes(std::span<uint8_t>(rxBuffer_.data(), 12), timeoutMs_);
-    if (nRead < 6) {
-        return false;
-    }
-
-    size_t statusOffset = 0;
-    if (nRead >= 12 &&
-        std::equal(txBuffer_.begin(),
-                   txBuffer_.begin() + static_cast<std::ptrdiff_t>(txLen),
-                   rxBuffer_.begin())) {
-        halfDuplexEcho_ = true;
-        statusOffset = txLen;
-    }
-
-    uint8_t rxId = 0;
-    uint8_t err = 0;
-    size_t paramLen = 0;
-    const size_t consumed = Sts3215Protocol::decodeStatusPacket(
-        std::span<const uint8_t>(rxBuffer_.data() + statusOffset, nRead - statusOffset),
-        id, rxId, err, {}, paramLen);
-    if (consumed > 0) {
-        lastErrorId_ = rxId;
-        lastErrorFlags_ = err;
-    }
-    return (consumed > 0 && err == 0 && paramLen == 0);
-}
-
 bool Sts3215Bus::setTorqueEnable(uint8_t id, bool enable, uint32_t timeoutOverrideMs) {
     return writeByte(id, Sts3215Protocol::kRegTorqueEnable, enable ? 1U : 0U, timeoutOverrideMs);
 }
@@ -193,14 +127,6 @@ bool Sts3215Bus::writeWord(uint8_t id, uint8_t regAddr, uint16_t value, uint32_t
     return sendAndReceiveStatus(id, txLen, 0, {}, false, nullptr, timeoutOverrideMs);
 }
 
-bool Sts3215Bus::readBytes(uint8_t id, uint8_t regAddr, uint8_t length, std::span<uint8_t> outData) {
-    if (outData.size() < length) {
-        return false;
-    }
-    const size_t txLen = Sts3215Protocol::encodeRead(id, regAddr, length, txBuffer_);
-    return sendAndReceiveStatus(id, txLen, length, outData);
-}
-
 bool Sts3215Bus::syncWriteGoalPositions(std::span<const uint8_t> servoIds,
                                         std::span<const uint16_t> goalTicks) {
     if (!serialPort_.isOpen()) {
@@ -229,24 +155,6 @@ bool Sts3215Bus::syncWriteGoalPositions(std::span<const uint8_t> servoIds,
     }
 
     return sendBroadcastWrite(txLen);
-}
-
-bool Sts3215Bus::syncWriteJointPositions(std::span<const ServoJointConfig> joints,
-                                         std::span<const double> jointPositionsRad) {
-    const size_t n = joints.size();
-    if (n == 0 || n > kMaxServos || jointPositionsRad.size() != n) {
-        return false;
-    }
-
-    std::array<uint16_t, kMaxServos> ticksScratch{};
-    for (size_t i = 0; i < n; ++i) {
-        syncIdScratch_[i] = joints[i].servoId;
-        ticksScratch[i] = jointRadToTicks(jointPositionsRad[i], joints[i]);
-    }
-
-    return syncWriteGoalPositions(
-        std::span<const uint8_t>(syncIdScratch_.data(), n),
-        std::span<const uint16_t>(ticksScratch.data(), n));
 }
 
 bool Sts3215Bus::syncReadFeedback(std::span<const uint8_t> servoIds,

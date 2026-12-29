@@ -5,18 +5,10 @@
 
 namespace hexapod::core {
 
-LegLocomotionController::LegLocomotionController(uint8_t legId,
-                                                 const LegLocomotionConfig& config) noexcept
-    : legId_(legId),
-      config_(config),
+LegLocomotionController::LegLocomotionController(const LegLocomotionConfig& config) noexcept
+    : config_(config),
       trajectoryGen_(config.swingConfig),
       contactDetector_(config.contactConfig) {}
-
-void LegLocomotionController::setConfig(const LegLocomotionConfig& config) noexcept {
-    config_ = config;
-    trajectoryGen_.setConfig(config.swingConfig);
-    contactDetector_.setConfig(config.contactConfig);
-}
 
 void LegLocomotionController::enterStance(const Point3D& position) noexcept {
     state_ = LegState::kStance;

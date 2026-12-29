@@ -27,7 +27,7 @@ struct LegLocomotionConfig {
 class LegLocomotionController {
 public:
     LegLocomotionController() noexcept = default;
-    LegLocomotionController(uint8_t legId, const LegLocomotionConfig& config = LegLocomotionConfig{}) noexcept;
+    explicit LegLocomotionController(const LegLocomotionConfig& config) noexcept;
 
     // Updates leg state and target foot position for time step dt
     void update(double dt, const Leg& leg, const Point3D& measuredFootNominal,
@@ -46,22 +46,14 @@ public:
                        const Point3D& liftoffStanceVelocity = Point3D{},
                        const Point3D& touchdownStanceVelocity = Point3D{}) noexcept;
 
-    [[nodiscard]] uint8_t getLegId() const noexcept { return legId_; }
-    [[nodiscard]] LegState getState() const noexcept { return state_; }
     [[nodiscard]] bool isStance() const noexcept { return state_ == LegState::kStance; }
-    [[nodiscard]] bool isSwing() const noexcept { return state_ == LegState::kSwing; }
-    [[nodiscard]] bool isProbing() const noexcept { return state_ == LegState::kProbing; }
     [[nodiscard]] bool isReflex() const noexcept { return state_ == LegState::kReflex; }
-
-    [[nodiscard]] double getSwingElapsedTime() const noexcept { return swingElapsedTime_; }
     [[nodiscard]] Point3D getStancePositionBodyFrame() const noexcept { return stancePositionBodyFrame_; }
     [[nodiscard]] Point3D getTargetFootBodyFrame() const noexcept { return targetFootBodyFrame_; }
 
-    [[nodiscard]] const LegLocomotionConfig& getConfig() const noexcept { return config_; }
-    void setConfig(const LegLocomotionConfig& config) noexcept;
-
-    [[nodiscard]] const SwingTrajectoryGenerator& getTrajectoryGenerator() const noexcept { return trajectoryGen_; }
-    [[nodiscard]] const ContactDetector& getContactDetector() const noexcept { return contactDetector_; }
+    [[nodiscard]] const Point3D& getPlannedTouchdown() const noexcept { return trajectoryGen_.getTargetPosition(); }
+    [[nodiscard]] double getSwingDuration() const noexcept { return trajectoryGen_.getSwingDuration(); }
+    [[nodiscard]] double getApexTime() const noexcept { return trajectoryGen_.getApexTime(); }
 
     [[nodiscard]] bool isSideBlocked() const noexcept { return sideBlocked_; }
 
@@ -69,7 +61,6 @@ private:
     void enterStance(const Point3D& position) noexcept;
     void finishOrProbe(const Point3D& fallbackPos, bool probingEnabled) noexcept;
 
-    uint8_t legId_{0};
     LegLocomotionConfig config_{};
 
     LegState state_{LegState::kStance};

@@ -5,42 +5,9 @@
 
 namespace hexapod::core {
 
-GaitScheduler::GaitScheduler(const GaitConfig& config) noexcept {
-    setConfig(config);
-}
-
-void GaitScheduler::setConfig(const GaitConfig& config) noexcept {
-    config_ = config;
-    config_.dutyFactor = std::clamp(config.dutyFactor, 0.05, 0.95);
-    config_.cyclePeriodSec = (config.cyclePeriodSec > 1e-4) ? config.cyclePeriodSec : 1e-4;
-    reset();
-}
-
-void GaitScheduler::setGait(GaitType type, double cyclePeriodSec) noexcept {
-    const double clampedPeriod = (cyclePeriodSec > 1e-4) ? cyclePeriodSec : 1e-4;
-    switch (type) {
-        case GaitType::kTripod:
-            config_ = GaitConfig::createTripod(clampedPeriod);
-            break;
-        case GaitType::kQuadruped:
-            config_ = GaitConfig::createQuadruped(clampedPeriod);
-            break;
-        case GaitType::kWave:
-            config_ = GaitConfig::createWave(clampedPeriod);
-            break;
-        case GaitType::kCustom:
-            config_.type = GaitType::kCustom;
-            config_.cyclePeriodSec = clampedPeriod;
-            break;
-    }
-    reset();
-}
-
-void GaitScheduler::setCustomGait(double dutyFactor, double cyclePeriodSec, const std::array<double, 6>& phaseOffsets) noexcept {
-    config_.type = GaitType::kCustom;
-    config_.dutyFactor = std::clamp(dutyFactor, 0.05, 0.95);
-    config_.cyclePeriodSec = (cyclePeriodSec > 1e-4) ? cyclePeriodSec : 1e-4;
-    config_.phaseOffsets = phaseOffsets;
+GaitScheduler::GaitScheduler(const GaitConfig& config) noexcept : config_(config) {
+    config_.dutyFactor = std::clamp(config_.dutyFactor, 0.05, 0.95);
+    config_.cyclePeriodSec = std::max(config_.cyclePeriodSec, 1e-4);
     reset();
 }
 
@@ -84,17 +51,6 @@ void GaitScheduler::update(double dt) noexcept {
     }
 }
 
-double GaitScheduler::getLegPhase(size_t legIndex) const noexcept {
-    if (legIndex >= 6) {
-        return 0.0;
-    }
-    return legPhases_[legIndex];
-}
-
-LegPhaseState GaitScheduler::getLegState(size_t legIndex) const noexcept {
-    return isStance(legIndex) ? LegPhaseState::kStance : LegPhaseState::kSwing;
-}
-
 bool GaitScheduler::isStance(size_t legIndex) const noexcept {
     if (legIndex >= 6) {
         return true;
@@ -104,32 +60,6 @@ bool GaitScheduler::isStance(size_t legIndex) const noexcept {
 
 bool GaitScheduler::isSwing(size_t legIndex) const noexcept {
     return !isStance(legIndex);
-}
-
-double GaitScheduler::getNormalizedStanceProgress(size_t legIndex) const noexcept {
-    if (legIndex >= 6 || config_.dutyFactor <= 1e-6) {
-        return 0.0;
-    }
-    const double phase = legPhases_[legIndex];
-    if (phase < config_.dutyFactor) {
-        return std::clamp(phase / config_.dutyFactor, 0.0, 1.0);
-    }
-    return 1.0;
-}
-
-double GaitScheduler::getNormalizedSwingProgress(size_t legIndex) const noexcept {
-    if (legIndex >= 6) {
-        return 0.0;
-    }
-    const double swingDurationPhase = 1.0 - config_.dutyFactor;
-    if (swingDurationPhase <= 1e-6) {
-        return 0.0;
-    }
-    const double phase = legPhases_[legIndex];
-    if (phase >= config_.dutyFactor) {
-        return std::clamp((phase - config_.dutyFactor) / swingDurationPhase, 0.0, 1.0);
-    }
-    return 0.0;
 }
 
 bool GaitScheduler::hasLiftoffOccurred(size_t legIndex) const noexcept {

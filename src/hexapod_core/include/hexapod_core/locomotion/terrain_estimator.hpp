@@ -39,9 +39,6 @@ public:
                                           double imuRoll = 0.0, double imuPitch = 0.0,
                                           bool imuValid = true) const noexcept;
 
-    [[nodiscard]] const TerrainEstimatorConfig& getConfig() const noexcept { return config_; }
-    void setConfig(const TerrainEstimatorConfig& config) noexcept { config_ = config; }
-
 private:
     TerrainEstimatorConfig config_{};
 };

@@ -4,8 +4,7 @@
 
 namespace hexapod::core {
 
-Joint::Joint(uint8_t id, const JointLimits& limits) noexcept
-    : id_(id), limits_(limits) {}
+Joint::Joint(const JointLimits& limits) noexcept : limits_(limits) {}
 
 void Joint::setTargetAngle(double angleRad) noexcept {
     targetAngleRad_ = std::clamp(angleRad, limits_.minAngleRad, limits_.maxAngleRad);
