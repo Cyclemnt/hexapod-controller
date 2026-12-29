@@ -55,52 +55,52 @@ LocomotionEngineNode::LocomotionEngineNode(const rclcpp::NodeOptions& options)
 
 void LocomotionEngineNode::initParameters() {
     // Control loop & topics
-    controlRateHz_ = declare_parameter<double>("control_rate_hz", 50.0);
+    controlRateHz_ = declare_parameter<double>("control_rate_hz", controlRateHz_);
 
-    commandTopic_ = declare_parameter<std::string>("command_topic", "/forward_position_controller/commands");
-    cmdVelTopic_ = declare_parameter<std::string>("cmd_vel_topic", "/cmd_vel");
-    jointStatesTopic_ = declare_parameter<std::string>("joint_states_topic", "/joint_states");
-    imuTopic_ = declare_parameter<std::string>("imu_topic", "/imu/data");
-    bodyPoseTopic_ = declare_parameter<std::string>("body_pose_topic", "/hexapod/body_pose_cmd");
-    odomTopic_ = declare_parameter<std::string>("odom_topic", "/odom");
-    odomFrameId_ = declare_parameter<std::string>("odom_frame_id", "odom");
-    baseFrameId_ = declare_parameter<std::string>("base_frame_id", "base_footprint");
-    publishOdomTf_ = declare_parameter<bool>("publish_odom_tf", true);
-    cmdVelTimeoutSec_ = declare_parameter<double>("cmd_vel_timeout_sec", 0.5);
+    commandTopic_ = declare_parameter<std::string>("command_topic", commandTopic_);
+    cmdVelTopic_ = declare_parameter<std::string>("cmd_vel_topic", cmdVelTopic_);
+    jointStatesTopic_ = declare_parameter<std::string>("joint_states_topic", jointStatesTopic_);
+    imuTopic_ = declare_parameter<std::string>("imu_topic", imuTopic_);
+    bodyPoseTopic_ = declare_parameter<std::string>("body_pose_topic", bodyPoseTopic_);
+    odomTopic_ = declare_parameter<std::string>("odom_topic", odomTopic_);
+    odomFrameId_ = declare_parameter<std::string>("odom_frame_id", odomFrameId_);
+    baseFrameId_ = declare_parameter<std::string>("base_frame_id", baseFrameId_);
+    publishOdomTf_ = declare_parameter<bool>("publish_odom_tf", publishOdomTf_);
+    cmdVelTimeoutSec_ = declare_parameter<double>("cmd_vel_timeout_sec", cmdVelTimeoutSec_);
 
     // Stance & posture geometry
-    sittingHeight_ = declare_parameter<double>("sitting_height", -0.060);
-    standingHeight_ = declare_parameter<double>("standing_height", -0.100859);
-    stanceRadius_ = declare_parameter<double>("stance_radius", 0.135);
-    standingTransitionTimeSec_ = declare_parameter<double>("standing_transition_time_sec", 2.5);
-    bodyPoseFilterTauSec_ = declare_parameter<double>("body_pose_filter_tau_sec", 0.12);
-    minFootSeparation_ = declare_parameter<double>("min_foot_separation", 0.080);
-    autoStand_ = declare_parameter<bool>("auto_stand", true);
+    sittingHeight_ = declare_parameter<double>("sitting_height", sittingHeight_);
+    standingHeight_ = declare_parameter<double>("standing_height", standingHeight_);
+    stanceRadius_ = declare_parameter<double>("stance_radius", stanceRadius_);
+    standingTransitionTimeSec_ = declare_parameter<double>("standing_transition_time_sec", standingTransitionTimeSec_);
+    bodyPoseFilterTauSec_ = declare_parameter<double>("body_pose_filter_tau_sec", bodyPoseFilterTauSec_);
+    minFootSeparation_ = declare_parameter<double>("min_foot_separation", minFootSeparation_);
+    autoStand_ = declare_parameter<bool>("auto_stand", autoStand_);
 
     // Gait parameters
-    gaitType_ = declare_parameter<std::string>("gait_type", "tripod");
-    cyclePeriodSec_ = declare_parameter<double>("cycle_period_sec", 1.0);
-    dutyFactor_ = declare_parameter<double>("duty_factor", -1.0);
-    maxStepRadius_ = declare_parameter<double>("max_step_radius", 0.035);
-    stepHeight_ = declare_parameter<double>("step_height", 0.030);
-    swingVerticalMarginRatio_ = declare_parameter<double>("swing_vertical_margin_ratio", 0.0);
-    probeVelocity_ = declare_parameter<double>("probe_velocity", 0.050);
-    maxProbingDist_ = declare_parameter<double>("max_probing_distance", 0.030);
-    stepHeightBoost_ = declare_parameter<double>("step_height_boost", 0.025);
+    gaitType_ = declare_parameter<std::string>("gait_type", gaitType_);
+    cyclePeriodSec_ = declare_parameter<double>("cycle_period_sec", cyclePeriodSec_);
+    dutyFactor_ = declare_parameter<double>("duty_factor", dutyFactor_);
+    maxStepRadius_ = declare_parameter<double>("max_step_radius", maxStepRadius_);
+    stepHeight_ = declare_parameter<double>("step_height", stepHeight_);
+    swingVerticalMarginRatio_ = declare_parameter<double>("swing_vertical_margin_ratio", swingVerticalMarginRatio_);
+    probeVelocity_ = declare_parameter<double>("probe_velocity", probeVelocity_);
+    maxProbingDist_ = declare_parameter<double>("max_probing_distance", maxProbingDist_);
+    stepHeightBoost_ = declare_parameter<double>("step_height_boost", stepHeightBoost_);
 
     // Proprioceptive contact detection thresholds
-    enableContactDetection_ = declare_parameter<bool>("enable_contact_detection", false);
-    effortThreshold_ = declare_parameter<double>("effort_threshold", 0.55);
-    criticalEffortThreshold_ = declare_parameter<double>("critical_effort_threshold", 0.95);
-    trackingErrorThresholdRad_ = declare_parameter<double>("tracking_error_threshold_rad", 0.06);
-    obstacleEffortThreshold_ = declare_parameter<double>("obstacle_effort_threshold", 1.20);
+    enableContactDetection_ = declare_parameter<bool>("enable_contact_detection", enableContactDetection_);
+    effortThreshold_ = declare_parameter<double>("effort_threshold", effortThreshold_);
+    criticalEffortThreshold_ = declare_parameter<double>("critical_effort_threshold", criticalEffortThreshold_);
+    trackingErrorThresholdRad_ = declare_parameter<double>("tracking_error_threshold_rad", trackingErrorThresholdRad_);
+    obstacleEffortThreshold_ = declare_parameter<double>("obstacle_effort_threshold", obstacleEffortThreshold_);
 
     // Terrain estimation & IMU fusion
-    enableTerrainAdaptation_ = declare_parameter<bool>("enable_terrain_adaptation", false);
-    terrainAttitudeDecayTauSec_ = declare_parameter<double>("terrain_attitude_decay_tau_sec", 2.0);
-    imuWeight_ = declare_parameter<double>("imu_weight", 0.30);
-    maxTiltAngleRad_ = declare_parameter<double>("max_tilt_angle_rad", 0.35);
-    maxComShiftM_ = declare_parameter<double>("max_com_shift_m", 0.035);
+    enableTerrainAdaptation_ = declare_parameter<bool>("enable_terrain_adaptation", enableTerrainAdaptation_);
+    terrainAttitudeDecayTauSec_ = declare_parameter<double>("terrain_attitude_decay_tau_sec", terrainAttitudeDecayTauSec_);
+    imuWeight_ = declare_parameter<double>("imu_weight", imuWeight_);
+    maxTiltAngleRad_ = declare_parameter<double>("max_tilt_angle_rad", maxTiltAngleRad_);
+    maxComShiftM_ = declare_parameter<double>("max_com_shift_m", maxComShiftM_);
 
     // Joint mapping multipliers
     const double coxaMult = declare_parameter<double>("joint_mapping.coxa_multiplier", -1.0);
@@ -131,7 +131,14 @@ void LocomotionEngineNode::initEngine() {
         config.gaitConfig = core::GaitConfig::createQuadruped(cyclePeriodSec_);
     } else if (gaitType_ == "wave") {
         config.gaitConfig = core::GaitConfig::createWave(cyclePeriodSec_);
+    } else if (gaitType_ == "tripod") {
+        config.gaitConfig = core::GaitConfig::createTripod(cyclePeriodSec_);
     } else {
+        RCLCPP_WARN(
+            get_logger(),
+            "Unknown parameter 'gait_type'='%s' (expected 'tripod', 'quadruped', or 'wave'); falling back to 'tripod'.",
+            gaitType_.c_str());
+        gaitType_ = "tripod";
         config.gaitConfig = core::GaitConfig::createTripod(cyclePeriodSec_);
     }
 
@@ -276,8 +283,8 @@ void LocomotionEngineNode::timerCallback() {
         }
     }
 
-    // Advance engine update by dt (0.0 on the first published tick so the initial command matches measured FK).
-    const double clampedDt = isFirstCommand ? 0.0 : std::clamp(rawDt, 0.001, 0.100);
+    // Advance engine update by dt (0.0 on the first published tick or duplicate/backward timestamps).
+    const double clampedDt = (isFirstCommand || rawDt <= 0.0) ? 0.0 : std::min(rawDt, 0.100);
     engine_->update(clampedDt);
 
     // Collect kinematic target angles for all 6 legs
@@ -396,60 +403,82 @@ void LocomotionEngineNode::jointStatesCallback(const sensor_msgs::msg::JointStat
             continue;
         }
 
-        const double urdfPos = hasPositions ? msg->position[i] : 0.0;
-        double urdfVel = hasVelocities ? msg->velocity[i] : 0.0;
-        double urdfEff = hasEfforts ? msg->effort[i] : 0.0;
-
-        if (!std::isfinite(urdfPos)) {
-            continue;
-        }
-        if (!std::isfinite(urdfVel)) {
-            urdfVel = 0.0;
-        }
-        if (!std::isfinite(urdfEff)) {
-            urdfEff = 0.0;
-        }
-
         const size_t legIndex = static_cast<size_t>(jointIdx / 3);
         const size_t jointInLeg = static_cast<size_t>(jointIdx % 3);
-
-        const double kinPos = jointMapper_.mapPositionFromUrdf(legIndex, jointInLeg, urdfPos);
-        const double kinVel = jointMapper_.mapVelocityFromUrdf(legIndex, jointInLeg, urdfVel);
-        const double kinEff = jointMapper_.mapEffortFromUrdf(legIndex, jointInLeg, urdfEff);
-
         auto& leg = engine_->getLeg(legIndex);
+        core::Joint& joint = (jointInLeg == 0)
+                                 ? leg.getCoxaJoint()
+                                 : (jointInLeg == 1 ? leg.getFemurJoint() : leg.getTibiaJoint());
 
+        double kinPos = joint.getPresentAngle();
         if (hasPositions) {
+            const double urdfPos = msg->position[i];
+            if (!std::isfinite(urdfPos)) {
+                continue;
+            }
+            kinPos = jointMapper_.mapPositionFromUrdf(legIndex, jointInLeg, urdfPos);
             seenJointMask_ |= (1u << static_cast<uint32_t>(jointIdx));
+        } else if (!hasVelocities && !hasEfforts) {
+            continue;
         }
 
-        switch (jointInLeg) {
-            case 0:
-                leg.getCoxaJoint().setPresentState(kinPos, kinVel, kinEff);
-                break;
-            case 1:
-                leg.getFemurJoint().setPresentState(kinPos, kinVel, kinEff);
-                break;
-            case 2:
-                leg.getTibiaJoint().setPresentState(kinPos, kinVel, kinEff);
-                break;
-            default:
-                break;
-        }
+        const double urdfVel = hasVelocities ? msg->velocity[i] : 0.0;
+        const double urdfEff = hasEfforts ? msg->effort[i] : 0.0;
+        const bool preserveMissing = !hasPositions;
+
+        const double kinVel = hasVelocities
+                                  ? (std::isfinite(urdfVel)
+                                         ? jointMapper_.mapVelocityFromUrdf(legIndex, jointInLeg, urdfVel)
+                                         : 0.0)
+                                  : (preserveMissing ? joint.getPresentVelocity() : 0.0);
+        const double kinEff = hasEfforts
+                                  ? (std::isfinite(urdfEff)
+                                         ? jointMapper_.mapEffortFromUrdf(legIndex, jointInLeg, urdfEff)
+                                         : 0.0)
+                                  : (preserveMissing ? joint.getPresentEffort() : 0.0);
+
+        joint.setPresentState(kinPos, kinVel, kinEff);
     }
 }
 
 void LocomotionEngineNode::imuCallback(const sensor_msgs::msg::Imu::SharedPtr msg) {
     if (!std::isfinite(msg->orientation.x) || !std::isfinite(msg->orientation.y) ||
         !std::isfinite(msg->orientation.z) || !std::isfinite(msg->orientation.w)) {
+        RCLCPP_WARN_THROTTLE(
+            get_logger(), *get_clock(), 2000,
+            "Rejected %s message containing NaN or Inf orientation values.",
+            imuTopic_.c_str());
+        return;
+    }
+
+    const double qNormSq = msg->orientation.x * msg->orientation.x +
+                           msg->orientation.y * msg->orientation.y +
+                           msg->orientation.z * msg->orientation.z +
+                           msg->orientation.w * msg->orientation.w;
+    const double qNorm = std::sqrt(qNormSq);
+    if (!std::isfinite(qNorm) || qNorm < 1e-6) {
+        RCLCPP_WARN_THROTTLE(
+            get_logger(), *get_clock(), 2000,
+            "Rejected %s message with zero or invalid quaternion norm.",
+            imuTopic_.c_str());
         return;
     }
 
     double roll = 0.0;
     double pitch = 0.0;
     double yaw = 0.0;
-    quaternionToEuler(msg->orientation.x, msg->orientation.y, msg->orientation.z, msg->orientation.w,
+    quaternionToEuler(msg->orientation.x / qNorm, msg->orientation.y / qNorm,
+                      msg->orientation.z / qNorm, msg->orientation.w / qNorm,
                       roll, pitch, yaw);
+
+    if (!std::isfinite(roll) || !std::isfinite(pitch) || !std::isfinite(yaw)) {
+        RCLCPP_WARN_THROTTLE(
+            get_logger(), *get_clock(), 2000,
+            "Rejected %s message: computed Euler angles are not finite.",
+            imuTopic_.c_str());
+        return;
+    }
+
     latestImuRoll_ = roll;
     latestImuPitch_ = pitch;
     hasImu_ = true;

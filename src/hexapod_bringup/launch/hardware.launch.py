@@ -3,10 +3,64 @@ import yaml
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, OpaqueFunction, TimerAction
+from launch.actions import (
+    DeclareLaunchArgument,
+    LogInfo,
+    OpaqueFunction,
+    RegisterEventHandler,
+)
+from launch.event_handlers import OnProcessExit
 from launch.substitutions import Command, FindExecutable, LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
+
+
+def _on_exit_if_ok(actions, label):
+    def _handler(event, _context):
+        if event.returncode == 0:
+            return actions
+        return [
+            LogInfo(
+                msg=f'[ERROR] {label} exited with return code {event.returncode}; skipping dependent actions.'
+            )
+        ]
+
+    return _handler
+
+
+def _create_locomotion_node(context):
+    pkg_hexapod_controller = get_package_share_directory('hexapod_controller')
+    locomotion_config_file = os.path.join(
+        pkg_hexapod_controller, 'config', 'locomotion_controller.yaml'
+    )
+
+    overrides = {'use_sim_time': False}
+    auto_stand_val = LaunchConfiguration('auto_stand').perform(context).strip()
+    if auto_stand_val:
+        lowered = auto_stand_val.lower()
+        if lowered in ('true', '1'):
+            overrides['auto_stand'] = True
+        elif lowered in ('false', '0'):
+            overrides['auto_stand'] = False
+        else:
+            raise ValueError(
+                f"Invalid 'auto_stand' launch argument '{auto_stand_val}'; expected true/false/1/0."
+            )
+
+    gait_type_val = LaunchConfiguration('gait_type').perform(context).strip()
+    if gait_type_val:
+        overrides['gait_type'] = gait_type_val
+
+    return [
+        Node(
+            package='hexapod_controller',
+            executable='locomotion_engine_node',
+            name='locomotion_engine_node',
+            output='screen',
+            parameters=[locomotion_config_file, overrides],
+        )
+    ]
+
 
 def _create_imu_node(context):
     hw_params_path = LaunchConfiguration('hardware_params_file').perform(context)
@@ -61,17 +115,15 @@ def generate_launch_description():
 
     auto_stand_arg = DeclareLaunchArgument(
         name='auto_stand',
-        default_value='true',
-        description='Automatically stand up on locomotion node startup'
+        default_value='',
+        description='Optional override for auto_stand (empty = use locomotion_controller.yaml)'
     )
-    auto_stand = LaunchConfiguration('auto_stand')
 
     gait_type_arg = DeclareLaunchArgument(
         name='gait_type',
-        default_value='tripod',
-        description='Gait pattern: tripod, quadruped, or wave'
+        default_value='',
+        description='Optional override for gait_type: tripod, quadruped, or wave (empty = use YAML)'
     )
-    gait_type = LaunchConfiguration('gait_type')
 
     # Robot Description (Xacro with use_sim:=false)
     xacro_file = os.path.join(pkg_hexapod_description, 'urdf', 'hexapod.xacro')
@@ -89,9 +141,6 @@ def generate_launch_description():
     controllers_file = os.path.join(
         pkg_hexapod_description, 'config', 'hexapod_controllers.yaml'
     )
-    locomotion_config_file = os.path.join(
-        pkg_hexapod_controller, 'config', 'locomotion_controller.yaml'
-    )
 
     robot_state_publisher = Node(
         package='robot_state_publisher',
@@ -108,50 +157,47 @@ def generate_launch_description():
         output='screen',
     )
 
-    load_joint_state_broadcaster = TimerAction(
-        period=1.5,
-        actions=[
-            Node(
-                package='controller_manager',
-                executable='spawner',
-                arguments=['joint_state_broadcaster', '--param-file', controllers_file],
-                output='screen',
-            )
-        ]
+    load_joint_state_broadcaster = Node(
+        package='controller_manager',
+        executable='spawner',
+        arguments=[
+            'joint_state_broadcaster',
+            '--param-file', controllers_file,
+            '--controller-manager-timeout', '30',
+        ],
+        output='screen',
     )
 
-    load_forward_position_controller = TimerAction(
-        period=2.5,
-        actions=[
-            Node(
-                package='controller_manager',
-                executable='spawner',
-                arguments=['forward_position_controller', '--param-file', controllers_file],
-                output='screen',
-            )
-        ]
+    load_forward_position_controller = Node(
+        package='controller_manager',
+        executable='spawner',
+        arguments=[
+            'forward_position_controller',
+            '--param-file', controllers_file,
+            '--controller-manager-timeout', '30',
+        ],
+        output='screen',
     )
 
     bno055_imu_node = OpaqueFunction(function=_create_imu_node)
+    locomotion_node = OpaqueFunction(function=_create_locomotion_node)
 
-    locomotion_node = TimerAction(
-        period=3.5,
-        actions=[
-            Node(
-                package='hexapod_controller',
-                executable='locomotion_engine_node',
-                name='locomotion_engine_node',
-                output='screen',
-                parameters=[
-                    locomotion_config_file,
-                    {
-                        'use_sim_time': False,
-                        'auto_stand': auto_stand,
-                        'gait_type': gait_type,
-                    },
-                ],
-            )
-        ]
+    load_fpc_after_jsb = RegisterEventHandler(
+        OnProcessExit(
+            target_action=load_joint_state_broadcaster,
+            on_exit=_on_exit_if_ok(
+                [load_forward_position_controller], 'joint_state_broadcaster spawner'
+            ),
+        )
+    )
+
+    start_locomotion_after_fpc = RegisterEventHandler(
+        OnProcessExit(
+            target_action=load_forward_position_controller,
+            on_exit=_on_exit_if_ok(
+                [locomotion_node], 'forward_position_controller spawner'
+            ),
+        )
     )
 
     return LaunchDescription([
@@ -163,6 +209,6 @@ def generate_launch_description():
         ros2_control_node,
         bno055_imu_node,
         load_joint_state_broadcaster,
-        load_forward_position_controller,
-        locomotion_node,
+        load_fpc_after_jsb,
+        start_locomotion_after_fpc,
     ])

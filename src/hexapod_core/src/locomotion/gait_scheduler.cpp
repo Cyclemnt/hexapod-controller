@@ -17,19 +17,20 @@ void GaitScheduler::setConfig(const GaitConfig& config) noexcept {
 }
 
 void GaitScheduler::setGait(GaitType type, double cyclePeriodSec) noexcept {
+    const double clampedPeriod = (cyclePeriodSec > 1e-4) ? cyclePeriodSec : 1e-4;
     switch (type) {
         case GaitType::kTripod:
-            config_ = GaitConfig::createTripod(cyclePeriodSec);
+            config_ = GaitConfig::createTripod(clampedPeriod);
             break;
         case GaitType::kQuadruped:
-            config_ = GaitConfig::createQuadruped(cyclePeriodSec);
+            config_ = GaitConfig::createQuadruped(clampedPeriod);
             break;
         case GaitType::kWave:
-            config_ = GaitConfig::createWave(cyclePeriodSec);
+            config_ = GaitConfig::createWave(clampedPeriod);
             break;
         case GaitType::kCustom:
             config_.type = GaitType::kCustom;
-            config_.cyclePeriodSec = cyclePeriodSec;
+            config_.cyclePeriodSec = clampedPeriod;
             break;
     }
     reset();

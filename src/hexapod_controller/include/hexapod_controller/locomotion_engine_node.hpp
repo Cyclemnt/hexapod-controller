@@ -73,23 +73,23 @@ private:
     std::string baseFrameId_{"base_footprint"};
     bool publishOdomTf_{true};
 
-    double sittingHeight_{-0.060};
-    double standingHeight_{-0.100859};
-    double stanceRadius_{0.135};
+    double sittingHeight_{0.010};
+    double standingHeight_{-0.102454};  // tibia straight: -0.102454 (tibia 0 deg: -0.100859)
+    double stanceRadius_{0.135};        // tibia straight: 0.135 (tibia 0 deg: 0.1545)
     double standingTransitionTimeSec_{2.5};
     double bodyPoseFilterTauSec_{0.12};
     double minFootSeparation_{0.080};
     bool autoStand_{true};
 
     std::string gaitType_{"tripod"};
-    double cyclePeriodSec_{1.0};
-    double dutyFactor_{-1.0};
+    double cyclePeriodSec_{4.0};
+    double dutyFactor_{0.60};
     double stepHeight_{0.030};
-    double swingVerticalMarginRatio_{0.0};
+    double swingVerticalMarginRatio_{0.15};
     double maxStepRadius_{0.035};
-    double probeVelocity_{0.050};
-    double maxProbingDist_{0.030};
-    double stepHeightBoost_{0.025};
+    double probeVelocity_{0.0};
+    double maxProbingDist_{0.0};
+    double stepHeightBoost_{0.0};
 
     bool enableContactDetection_{false};
     double effortThreshold_{0.55};
@@ -99,7 +99,7 @@ private:
 
     bool enableTerrainAdaptation_{false};
     double terrainAttitudeDecayTauSec_{2.0};
-    double imuWeight_{0.30};
+    double imuWeight_{1.00};
     double maxTiltAngleRad_{0.35};
     double maxComShiftM_{0.035};
 

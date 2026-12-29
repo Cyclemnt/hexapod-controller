@@ -12,12 +12,36 @@ Bno055ImuNode::Bno055ImuNode(const rclcpp::NodeOptions& options)
     : Node("bno055_imu_node", options) {
     i2cDevice_ = declare_parameter<std::string>("i2c_device", "/dev/i2c-1");
     const int addrParam = declare_parameter<int>("i2c_address", static_cast<int>(Bno055Driver::kDefaultAddress));
-    i2cAddress_ = static_cast<uint8_t>(std::clamp(addrParam, 0, 127));
+    if (addrParam < 0 || addrParam > 127) {
+        const int clampedAddr = std::clamp(addrParam, 0, 127);
+        RCLCPP_WARN(
+            get_logger(),
+            "Parameter 'i2c_address' (%d) out of 7-bit range [0, 127]; clamped to %d (0x%02X).",
+            addrParam, clampedAddr, static_cast<unsigned int>(clampedAddr));
+        i2cAddress_ = static_cast<uint8_t>(clampedAddr);
+    } else {
+        i2cAddress_ = static_cast<uint8_t>(addrParam);
+    }
     frameId_ = declare_parameter<std::string>("frame_id", "base_link");
     publishRateHz_ = declare_parameter<double>("publish_rate_hz", 100.0);
 
     const auto mountRpy = declare_parameter<std::vector<double>>("mount_rpy_deg", {0.0, 0.0, 0.0});
-    if (mountRpy.size() >= 3) {
+    if (mountRpy.size() < 3) {
+        RCLCPP_WARN(
+            get_logger(),
+            "Parameter 'mount_rpy_deg' has %zu element(s) (expected 3); ignoring and keeping identity rotation.",
+            mountRpy.size());
+    } else if (!std::isfinite(mountRpy[0]) || !std::isfinite(mountRpy[1]) || !std::isfinite(mountRpy[2])) {
+        RCLCPP_WARN(
+            get_logger(),
+            "Parameter 'mount_rpy_deg' contains non-finite value(s); ignoring and keeping identity rotation.");
+    } else {
+        if (mountRpy.size() > 3) {
+            RCLCPP_WARN(
+                get_logger(),
+                "Parameter 'mount_rpy_deg' has %zu elements (expected 3); using the first 3 [roll, pitch, yaw].",
+                mountRpy.size());
+        }
         mountQuat_ = rpyDegToQuat(mountRpy[0], mountRpy[1], mountRpy[2]);
     }
 

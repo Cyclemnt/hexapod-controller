@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -76,6 +77,14 @@ public:
     [[nodiscard]] size_t getTelemetryIndex() const noexcept { return telemetryIndex_; }
 
 private:
+    enum class SafetyResetResult : uint8_t {
+        kNone = 0,
+        kSuccess = 1,
+        kFailedRead = 2,
+        kFailedTorqueEnable = 3,
+        kPreemptedByEstop = 4
+    };
+
     static void getJointLimits(const std::string& jointName, double& lower, double& upper) noexcept;
     void publishDiagnosticsIfDue();
     void stopDiagThread() noexcept;
@@ -132,8 +141,16 @@ private:
     uint32_t voltageDebounceCounter_{0};
     std::atomic<bool> safetyTripped_{false};
     std::atomic<bool> estopActive_{false};
-    std::atomic<bool> estopRequested_{false};
-    std::atomic<bool> resetSafetyRequested_{false};
+    std::atomic<uint64_t> estopReqSeq_{0};
+    std::atomic<uint64_t> estopDoneSeq_{0};
+    uint64_t lastProcessedEstopSeq_{0};
+    bool estopAwaitingBroadcast_{false};
+
+    std::atomic<uint64_t> resetSafetyReqSeq_{0};
+    std::atomic<uint64_t> resetSafetyDoneSeq_{0};
+    std::atomic<uint64_t> resetSafetyCanceledSeq_{0};
+    std::atomic<SafetyResetResult> resetSafetyResult_{SafetyResetResult::kNone};
+    uint64_t lastProcessedResetSeq_{0};
 
     // Broadcast-first, bounded RT torque disable state
     bool broadcastTorqueCutSent_{false};
@@ -154,10 +171,17 @@ private:
     rclcpp::Clock::SharedPtr steadyClock_{std::make_shared<rclcpp::Clock>(RCL_STEADY_TIME)};
 
     rclcpp::Node::SharedPtr diagNode_{};
+    rclcpp::CallbackGroup::SharedPtr estopCallbackGroup_{};
+    rclcpp::CallbackGroup::SharedPtr resetSafetyCallbackGroup_{};
+    rclcpp::CallbackGroup::SharedPtr watchdogCallbackGroup_{};
     rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr estopService_{};
     rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr resetSafetyService_{};
     rclcpp::Subscription<std_msgs::msg::Float64MultiArray>::SharedPtr commandWatchdogSub_{};
     std::shared_ptr<realtime_tools::RealtimePublisher<diagnostic_msgs::msg::DiagnosticArray>> diagPublisher_{};
+    std::mutex diagExecutorMutex_{};
+    std::shared_ptr<rclcpp::executors::MultiThreadedExecutor> diagExecutor_{};
+    std::atomic<bool> diagStopRequested_{false};
+    std::atomic<bool> diagThreadExited_{true};
     std::jthread diagThread_{};
     rclcpp::Time lastDiagPublishTime_{0, 0, RCL_STEADY_TIME};
 };

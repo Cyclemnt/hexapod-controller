@@ -1,22 +1,54 @@
-
 import os
+import shlex
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (
     AppendEnvironmentVariable,
     DeclareLaunchArgument,
     IncludeLaunchDescription,
+    LogInfo,
+    OpaqueFunction,
+    RegisterEventHandler,
     TimerAction,
 )
 from launch.conditions import IfCondition
+from launch.event_handlers import OnProcessExit
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration, PythonExpression
+from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 import xacro
 
 
-def generate_launch_description():
+def _on_exit_if_ok(actions, label):
+    def _handler(event, _context):
+        if event.returncode == 0:
+            return actions
+        return [
+            LogInfo(
+                msg=f'[ERROR] {label} exited with return code {event.returncode}; skipping dependent actions.'
+            )
+        ]
+
+    return _handler
+
+
+def _create_gazebo_launch(context):
     pkg_ros_gz_sim = get_package_share_directory('ros_gz_sim')
+    world_val = LaunchConfiguration('world').perform(context)
+    headless_val = LaunchConfiguration('headless').perform(context).strip().lower()
+    flags = '-s -r -v 3' if headless_val == 'true' else '-r -v 3'
+    gz_args = f'{flags} {shlex.quote(world_val)}'
+    return [
+        IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(
+                os.path.join(pkg_ros_gz_sim, 'launch', 'gz_sim.launch.py')
+            ),
+            launch_arguments={'gz_args': gz_args}.items(),
+        )
+    ]
+
+
+def generate_launch_description():
     pkg_hexapod_description = get_package_share_directory('hexapod_description')
 
     # Parent directory of 'hexapod_description' in install/share
@@ -25,11 +57,6 @@ def generate_launch_description():
 
     gz_resource_path = AppendEnvironmentVariable(
         name='GZ_SIM_RESOURCE_PATH',
-        value=install_share_dir
-    )
-
-    ign_resource_path = AppendEnvironmentVariable(
-        name='IGN_GAZEBO_RESOURCE_PATH',
         value=install_share_dir
     )
 
@@ -86,63 +113,69 @@ def generate_launch_description():
         parameters=[robot_description, {'use_sim_time': use_sim_time}],
     )
 
-    gz_args = PythonExpression([
-        "'-s -r -v 3 ' + '", world,
-        "' if '", headless, "' == 'true' else '-r -v 3 ' + '", world, "'"
-    ])
+    gazebo = OpaqueFunction(function=_create_gazebo_launch)
 
-    gazebo = IncludeLaunchDescription(
-        PythonLaunchDescriptionSource(
-            os.path.join(pkg_ros_gz_sim, 'launch', 'gz_sim.launch.py')
-        ),
-        launch_arguments={'gz_args': gz_args}.items()
+    spawn_robot_node = Node(
+        package='ros_gz_sim',
+        executable='create',
+        arguments=[
+            '-topic', '/robot_description',
+            '-name', 'hexapod',
+            '-allow_renaming', 'false',
+            '-x', '0.0',
+            '-y', '0.0',
+            '-z', spawn_z,
+            '-Y', '0.0'
+        ],
+        output='screen'
     )
 
     spawn_robot = TimerAction(
         period=3.0,
-        actions=[
-            Node(
-                package='ros_gz_sim',
-                executable='create',
-                arguments=[
-                    '-topic', '/robot_description',
-                    '-name', 'hexapod',
-                    '-allow_renaming', 'false',
-                    '-x', '0.0',
-                    '-y', '0.0',
-                    '-z', spawn_z,
-                    '-Y', '0.0'
-                ],
-                output='screen'
-            )
-        ]
+        actions=[spawn_robot_node]
     )
 
     # Automatically load ros2_control controllers after the robot is spawned
-    load_joint_state_broadcaster = TimerAction(
-        period=5.0,
-        actions=[
-            Node(
-                condition=IfCondition(load_controllers),
-                package='controller_manager',
-                executable='spawner',
-                arguments=['joint_state_broadcaster', '--param-file', controllers_file],
-                output='screen',
-            )
-        ]
+    load_joint_state_broadcaster = Node(
+        condition=IfCondition(load_controllers),
+        package='controller_manager',
+        executable='spawner',
+        arguments=[
+            'joint_state_broadcaster',
+            '--param-file', controllers_file,
+            '--controller-manager-timeout', '30',
+        ],
+        output='screen',
     )
 
-    load_forward_position_controller = TimerAction(
-        period=6.0,
-        actions=[
-            Node(
-                condition=IfCondition(load_controllers),
-                package='controller_manager',
-                executable='spawner',
-                arguments=['forward_position_controller', '--param-file', controllers_file],
-                output='screen',
-            )
-        ]
+    load_forward_position_controller = Node(
+        condition=IfCondition(load_controllers),
+        package='controller_manager',
+        executable='spawner',
+        arguments=[
+            'forward_position_controller',
+            '--param-file', controllers_file,
+            '--controller-manager-timeout', '30',
+        ],
+        output='screen',
+    )
+
+    load_jsb_after_spawn = RegisterEventHandler(
+        OnProcessExit(
+            target_action=spawn_robot_node,
+            on_exit=_on_exit_if_ok(
+                [load_joint_state_broadcaster], 'ros_gz_sim create'
+            ),
+        )
+    )
+
+    load_fpc_after_jsb = RegisterEventHandler(
+        OnProcessExit(
+            target_action=load_joint_state_broadcaster,
+            on_exit=_on_exit_if_ok(
+                [load_forward_position_controller], 'joint_state_broadcaster spawner'
+            ),
+        )
     )
 
     ros_gz_bridge = Node(
@@ -154,7 +187,6 @@ def generate_launch_description():
 
     return LaunchDescription([
         gz_resource_path,
-        ign_resource_path,
         controllers_arg,
         use_sim_time_arg,
         world_arg,
@@ -164,6 +196,6 @@ def generate_launch_description():
         spawn_robot,
         ros_gz_bridge,
         robot_state_publisher,
-        load_joint_state_broadcaster,
-        load_forward_position_controller,
+        load_jsb_after_spawn,
+        load_fpc_after_jsb,
     ])

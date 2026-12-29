@@ -133,7 +133,18 @@ HexapodSystemHardware::~HexapodSystemHardware() {
 
 void HexapodSystemHardware::stopDiagThread() noexcept {
     if (diagThread_.joinable()) {
+        diagStopRequested_.store(true, std::memory_order_release);
         diagThread_.request_stop();
+        while (!diagThreadExited_.load(std::memory_order_acquire)) {
+            try {
+                std::lock_guard<std::mutex> lock(diagExecutorMutex_);
+                if (diagExecutor_) {
+                    diagExecutor_->cancel();
+                }
+            } catch (...) {
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
         diagThread_.join();
     }
 }
@@ -334,6 +345,9 @@ void HexapodSystemHardware::releaseResources() {
     commandWatchdogSub_.reset();
     resetSafetyService_.reset();
     estopService_.reset();
+    watchdogCallbackGroup_.reset();
+    resetSafetyCallbackGroup_.reset();
+    estopCallbackGroup_.reset();
     diagPublisher_.reset();
     diagNode_.reset();
 }
@@ -362,11 +376,12 @@ hardware_interface::CallbackReturn HexapodSystemHardware::on_init(
 
     if (const auto it = info_.hardware_parameters.find("serial_port");
         it != info_.hardware_parameters.end()) {
-        if (trimAscii(it->second).empty()) {
+        const std::string trimmed = trimAscii(it->second);
+        if (trimmed.empty()) {
             RCLCPP_ERROR(logger_, "Invalid parameter 'serial_port': value must not be empty.");
             return hardware_interface::CallbackReturn::ERROR;
         }
-        serialPortName_ = it->second;
+        serialPortName_ = trimmed;
     }
     if (const auto it = info_.hardware_parameters.find("baud_rate");
         it != info_.hardware_parameters.end()) {
@@ -466,6 +481,7 @@ hardware_interface::CallbackReturn HexapodSystemHardware::on_init(
         commandWatchdogTimeoutSec_ = val;
     }
 
+    std::array<bool, 254> seenServoIds{};
     for (size_t i = 0; i < kNumJoints; ++i) {
         const auto& joint = info_.joints[i];
         if (joint.command_interfaces.size() != 1 ||
@@ -474,9 +490,23 @@ hardware_interface::CallbackReturn HexapodSystemHardware::on_init(
                          joint.name.c_str());
             return hardware_interface::CallbackReturn::ERROR;
         }
-        if (joint.state_interfaces.size() != 3) {
-            RCLCPP_ERROR(logger_, "Joint '%s' must have 3 state interfaces (pos, vel, eff).",
-                         joint.name.c_str());
+        bool hasPosState = false;
+        bool hasVelState = false;
+        bool hasEffState = false;
+        for (const auto& iface : joint.state_interfaces) {
+            if (iface.name == hardware_interface::HW_IF_POSITION) {
+                hasPosState = true;
+            } else if (iface.name == hardware_interface::HW_IF_VELOCITY) {
+                hasVelState = true;
+            } else if (iface.name == hardware_interface::HW_IF_EFFORT) {
+                hasEffState = true;
+            }
+        }
+        if (joint.state_interfaces.size() != 3 || !hasPosState || !hasVelState || !hasEffState) {
+            RCLCPP_ERROR(
+                logger_,
+                "Joint '%s' must have exactly 3 state interfaces (position, velocity, effort).",
+                joint.name.c_str());
             return hardware_interface::CallbackReturn::ERROR;
         }
 
@@ -490,6 +520,12 @@ hardware_interface::CallbackReturn HexapodSystemHardware::on_init(
             }
             servoId = static_cast<uint8_t>(val);
         }
+        if (seenServoIds[servoId]) {
+            RCLCPP_ERROR(logger_, "Joint '%s': duplicate servo ID %u.",
+                         joint.name.c_str(), static_cast<unsigned int>(servoId));
+            return hardware_interface::CallbackReturn::ERROR;
+        }
+        seenServoIds[servoId] = true;
 
         double zeroOffset = 0.0;
         if (const auto it = joint.parameters.find("zero_offset"); it != joint.parameters.end()) {
@@ -576,41 +612,126 @@ hardware_interface::CallbackReturn HexapodSystemHardware::on_configure(
         }
         diagPublisher_->msg_.status.push_back(std::move(status));
 
+        estopCallbackGroup_ = diagNode_->create_callback_group(
+            rclcpp::CallbackGroupType::MutuallyExclusive);
+        resetSafetyCallbackGroup_ = diagNode_->create_callback_group(
+            rclcpp::CallbackGroupType::MutuallyExclusive);
+        watchdogCallbackGroup_ = diagNode_->create_callback_group(
+            rclcpp::CallbackGroupType::MutuallyExclusive);
+
+        static constexpr auto kServiceWaitTimeout = std::chrono::milliseconds(1000);
+        static constexpr auto kServicePollInterval = std::chrono::milliseconds(5);
+
         estopService_ = diagNode_->create_service<std_srvs::srv::Trigger>(
             "/hexapod/estop",
             [this](const std::shared_ptr<std_srvs::srv::Trigger::Request> /*req*/,
                    std::shared_ptr<std_srvs::srv::Trigger::Response> res) {
-                estopRequested_.store(true, std::memory_order_release);
+                const uint64_t seq = estopReqSeq_.fetch_add(1U, std::memory_order_acq_rel) + 1U;
+                const auto deadline = std::chrono::steady_clock::now() + kServiceWaitTimeout;
+                while (estopDoneSeq_.load(std::memory_order_acquire) < seq) {
+                    if (diagStopRequested_.load(std::memory_order_acquire) || !rclcpp::ok() ||
+                        std::chrono::steady_clock::now() >= deadline) {
+                        res->success = false;
+                        res->message =
+                            "Emergency stop latched, but write() did not confirm broadcast torque disable before timeout.";
+                        return;
+                    }
+                    std::this_thread::sleep_for(kServicePollInterval);
+                }
                 res->success = true;
-                res->message = "Emergency stop requested: servo torque will be disabled.";
-            });
+                res->message =
+                    "Emergency stop executed: broadcast torque disable frame sent (servo ACKs continue in background).";
+            },
+            rclcpp::ServicesQoS(),
+            estopCallbackGroup_);
 
         resetSafetyService_ = diagNode_->create_service<std_srvs::srv::Trigger>(
             "/hexapod/reset_safety",
             [this](const std::shared_ptr<std_srvs::srv::Trigger::Request> /*req*/,
                    std::shared_ptr<std_srvs::srv::Trigger::Response> res) {
-                resetSafetyRequested_.store(true, std::memory_order_release);
-                res->success = true;
-                res->message = "Safety reset requested: torque will be re-enabled at current position.";
-            });
+                const uint64_t seq = resetSafetyReqSeq_.fetch_add(1U, std::memory_order_acq_rel) + 1U;
+                const auto deadline = std::chrono::steady_clock::now() + kServiceWaitTimeout;
+                while (resetSafetyDoneSeq_.load(std::memory_order_acquire) < seq) {
+                    if (diagStopRequested_.load(std::memory_order_acquire) || !rclcpp::ok() ||
+                        std::chrono::steady_clock::now() >= deadline) {
+                        resetSafetyCanceledSeq_.store(seq, std::memory_order_release);
+                        if (resetSafetyDoneSeq_.load(std::memory_order_acquire) >= seq) {
+                            break;
+                        }
+                        res->success = false;
+                        res->message =
+                            "Safety reset timed out or was cancelled before write() executed it.";
+                        return;
+                    }
+                    std::this_thread::sleep_for(kServicePollInterval);
+                }
+
+                switch (resetSafetyResult_.load(std::memory_order_acquire)) {
+                    case SafetyResetResult::kSuccess:
+                        res->success = true;
+                        res->message = "Safety reset applied: torque re-enabled at fresh measured positions.";
+                        break;
+                    case SafetyResetResult::kFailedRead:
+                        res->success = false;
+                        res->message = "Safety reset aborted: failed to read fresh positions from all 18 servos.";
+                        break;
+                    case SafetyResetResult::kFailedTorqueEnable:
+                        res->success = false;
+                        res->message =
+                            "Safety reset failed: could not preload goal position or re-enable torque (E-Stop latched).";
+                        break;
+                    case SafetyResetResult::kPreemptedByEstop:
+                        res->success = false;
+                        res->message = "Safety reset ignored: simultaneous E-Stop took priority.";
+                        break;
+                    case SafetyResetResult::kNone:
+                    default:
+                        res->success = false;
+                        res->message = "Safety reset was cancelled before execution.";
+                        break;
+                }
+            },
+            rclcpp::ServicesQoS(),
+            resetSafetyCallbackGroup_);
 
         if (!commandWatchdogTopic_.empty() && commandWatchdogTimeoutSec_ > 0.0) {
+            rclcpp::SubscriptionOptions subOptions;
+            subOptions.callback_group = watchdogCallbackGroup_;
             commandWatchdogSub_ = diagNode_->create_subscription<std_msgs::msg::Float64MultiArray>(
                 commandWatchdogTopic_, 10,
                 [this](const std_msgs::msg::Float64MultiArray::SharedPtr /*msg*/) {
                     lastCommandNs_.store(steadyClock_->now().nanoseconds(), std::memory_order_release);
                     hasReceivedCommand_.store(true, std::memory_order_release);
-                });
+                },
+                subOptions);
         }
 
+        diagStopRequested_.store(false, std::memory_order_release);
+        diagThreadExited_.store(false, std::memory_order_release);
         diagThread_ = std::jthread([this](std::stop_token stoken) {
-            rclcpp::executors::SingleThreadedExecutor executor;
-            executor.add_node(diagNode_);
-            while (!stoken.stop_requested() && rclcpp::ok()) {
-                executor.spin_some(std::chrono::milliseconds(50));
-                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            struct ExitFlag {
+                std::atomic<bool>& flag;
+                ~ExitFlag() noexcept { flag.store(true, std::memory_order_release); }
+            } exitGuard{diagThreadExited_};
+
+            auto executor = std::make_shared<rclcpp::executors::MultiThreadedExecutor>(
+                rclcpp::ExecutorOptions{}, 3);
+            executor->add_node(diagNode_);
+            {
+                std::lock_guard<std::mutex> lock(diagExecutorMutex_);
+                diagExecutor_ = executor;
+                if (stoken.stop_requested() || diagStopRequested_.load(std::memory_order_acquire)) {
+                    executor->cancel();
+                }
             }
-            executor.remove_node(diagNode_);
+            if (!stoken.stop_requested() && !diagStopRequested_.load(std::memory_order_acquire) && rclcpp::ok()) {
+                executor->spin();
+            }
+            {
+                std::lock_guard<std::mutex> lock(diagExecutorMutex_);
+                diagExecutor_.reset();
+            }
+            executor->remove_node(diagNode_);
         });
     }
 
@@ -639,8 +760,15 @@ hardware_interface::CallbackReturn HexapodSystemHardware::on_activate(
 
     safetyTripped_.store(false, std::memory_order_release);
     estopActive_.store(false, std::memory_order_release);
-    estopRequested_.store(false, std::memory_order_release);
-    resetSafetyRequested_.store(false, std::memory_order_release);
+    const uint64_t currentEstopSeq = estopReqSeq_.load(std::memory_order_acquire);
+    const uint64_t currentResetSeq = resetSafetyReqSeq_.load(std::memory_order_acquire);
+    lastProcessedEstopSeq_ = currentEstopSeq;
+    lastProcessedResetSeq_ = currentResetSeq;
+    estopDoneSeq_.store(currentEstopSeq, std::memory_order_release);
+    resetSafetyDoneSeq_.store(currentResetSeq, std::memory_order_release);
+    resetSafetyCanceledSeq_.store(currentResetSeq, std::memory_order_release);
+    resetSafetyResult_.store(SafetyResetResult::kNone, std::memory_order_release);
+    estopAwaitingBroadcast_ = false;
     hasReceivedCommand_.store(false, std::memory_order_release);
     watchdogHoldActive_ = false;
     resetTorqueCutState();
@@ -975,14 +1103,32 @@ hardware_interface::return_type HexapodSystemHardware::write(
         return hardware_interface::return_type::ERROR;
     }
 
-    const bool estopReq = estopRequested_.exchange(false, std::memory_order_acq_rel);
-    const bool resetReq = resetSafetyRequested_.exchange(false, std::memory_order_acq_rel);
+    const uint64_t reqEstopSeq = estopReqSeq_.load(std::memory_order_acquire);
+    const bool estopReq = (reqEstopSeq != lastProcessedEstopSeq_);
+    if (estopReq) {
+        lastProcessedEstopSeq_ = reqEstopSeq;
+        estopAwaitingBroadcast_ = true;
+    }
+
+    const uint64_t reqResetSeq = resetSafetyReqSeq_.load(std::memory_order_acquire);
+    bool resetReq = false;
+    if (reqResetSeq != lastProcessedResetSeq_) {
+        lastProcessedResetSeq_ = reqResetSeq;
+        if (reqResetSeq <= resetSafetyCanceledSeq_.load(std::memory_order_acquire)) {
+            resetSafetyResult_.store(SafetyResetResult::kNone, std::memory_order_release);
+            resetSafetyDoneSeq_.store(reqResetSeq, std::memory_order_release);
+        } else {
+            resetReq = true;
+        }
+    }
 
     if (estopReq) {
         estopActive_.store(true, std::memory_order_release);
         safetyTripped_.store(true, std::memory_order_release);
         resetTorqueCutState();
         if (resetReq) {
+            resetSafetyResult_.store(SafetyResetResult::kPreemptedByEstop, std::memory_order_release);
+            resetSafetyDoneSeq_.store(reqResetSeq, std::memory_order_release);
             RCLCPP_WARN(
                 logger_,
                 "Simultaneous E-Stop and safety reset requested: E-Stop takes priority (reset ignored).");
@@ -1003,6 +1149,8 @@ hardware_interface::return_type HexapodSystemHardware::write(
                 }
             }
             safetyTripped_.store(true, std::memory_order_release);
+            resetSafetyResult_.store(SafetyResetResult::kFailedRead, std::memory_order_release);
+            resetSafetyDoneSeq_.store(reqResetSeq, std::memory_order_release);
         } else {
             for (size_t i = 0; i < kNumJoints; ++i) {
                 hwStatesPos_[i] = feedbackScratch_[i].positionRad;
@@ -1061,11 +1209,15 @@ hardware_interface::return_type HexapodSystemHardware::write(
                 lastFaultTempC_ = 0;
                 lastFaultErrMask_ = 0;
                 RCLCPP_INFO(logger_, "Safety reset applied: torque re-enabled at fresh measured positions.");
+                resetSafetyResult_.store(SafetyResetResult::kSuccess, std::memory_order_release);
+                resetSafetyDoneSeq_.store(reqResetSeq, std::memory_order_release);
             } else {
                 // Keep robot in a safe tripped state; serviceTorqueDisableRt() broadcasts torque-off below.
                 estopActive_.store(true, std::memory_order_release);
                 safetyTripped_.store(true, std::memory_order_release);
                 resetTorqueCutState();
+                resetSafetyResult_.store(SafetyResetResult::kFailedTorqueEnable, std::memory_order_release);
+                resetSafetyDoneSeq_.store(reqResetSeq, std::memory_order_release);
             }
         }
     }
@@ -1073,6 +1225,10 @@ hardware_interface::return_type HexapodSystemHardware::write(
     const bool estop = estopActive_.load(std::memory_order_acquire);
     if (estop || (safetyTripped_.load(std::memory_order_acquire) && shutdownOnFault_)) {
         serviceTorqueDisableRt();
+        if (estopAwaitingBroadcast_ && broadcastTorqueCutSent_) {
+            estopAwaitingBroadcast_ = false;
+            estopDoneSeq_.store(lastProcessedEstopSeq_, std::memory_order_release);
+        }
         const char* cutStatus = torqueCutApplied_
             ? "torque disabled (all 18 confirmed)!"
             : (torqueVerifyExhausted_

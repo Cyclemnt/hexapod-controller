@@ -89,8 +89,8 @@ TerrainEstimate TerrainEstimator::estimate(std::span<const Point3D> stanceFeetBo
     const double fusedPitch = terrainWeight * result.terrainPitch + weight * imuPitch;
     const double fusedRoll = terrainWeight * result.terrainRoll + weight * imuRoll;
 
-    // CoM horizontal shift on slopes: use IMU gravity tilt when available, else fused terrain slope
-    const bool hasImuTilt = (weight > 0.0) || (std::abs(imuPitch) > 1e-9) || (std::abs(imuRoll) > 1e-9);
+    // CoM horizontal shift on slopes: use IMU gravity tilt only when IMU fusion is enabled
+    const bool hasImuTilt = (weight > 0.0);
     const double comPitch = hasImuTilt ? imuPitch : fusedPitch;
     const double comRoll = hasImuTilt ? imuRoll : fusedRoll;
 

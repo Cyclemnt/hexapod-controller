@@ -27,6 +27,7 @@ public:
 
 private:
     int fd_{-1};
+    uint8_t slaveAddr_{0};
 };
 
 }  // namespace hexapod::hardware

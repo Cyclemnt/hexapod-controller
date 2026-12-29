@@ -66,7 +66,7 @@ bool PosixSerialPort::open(const std::string& device, uint32_t baudrate) {
         return false;
     }
 
-    const int fd = ::open(device.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK);
+    const int fd = ::open(device.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) {
         return false;
     }
@@ -119,8 +119,14 @@ bool PosixSerialPort::writeBytes(std::span<const uint8_t> data) {
         return fd_ >= 0 && data.empty();
     }
 
+    constexpr auto kWriteTimeout = std::chrono::milliseconds(10);
+    const auto deadline = std::chrono::steady_clock::now() + kWriteTimeout;
+
     size_t totalWritten = 0;
     while (totalWritten < data.size()) {
+        if (std::chrono::steady_clock::now() >= deadline) {
+            return false;
+        }
         const ssize_t n = ::write(fd_, data.data() + totalWritten, data.size() - totalWritten);
         if (n > 0) {
             totalWritten += static_cast<size_t>(n);
@@ -130,8 +136,16 @@ bool PosixSerialPort::writeBytes(std::span<const uint8_t> data) {
             continue;
         }
         if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            const auto now = std::chrono::steady_clock::now();
+            if (now >= deadline) {
+                return false;
+            }
+            const auto remainingMs = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count();
             struct pollfd pfd{fd_, POLLOUT, 0};
-            const int pr = ::poll(&pfd, 1, 10);
+            const int pr = ::poll(&pfd, 1, static_cast<int>(remainingMs > 0 ? remainingMs : 1));
+            if (pr < 0 && errno == EINTR) {
+                continue;
+            }
             if (pr > 0 && (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) == 0 &&
                 (pfd.revents & POLLOUT) != 0) {
                 continue;

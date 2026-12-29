@@ -22,7 +22,7 @@
     standing_transition_time_sec: 2.5  # Smooth sitting <-> standing transition duration (s)
     body_pose_filter_tau_sec: 0.12     # First-order low-pass time constant for smooth body_pose_cmd tracking (s)
     min_foot_separation: 0.080         # Minimum horizontal clearance between adjacent feet (m)
-    auto_stand: true                   # Automatically stand up on node startup
+    auto_stand: false                  # Automatically stand up on node startup
 
     # --- Gait Parameters ---
     gait_type: "tripod"          # Gait pattern: "tripod" (3 stance), "quadruped" (4), "wave" (5)

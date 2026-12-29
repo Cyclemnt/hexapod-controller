@@ -487,6 +487,9 @@ void LocomotionEngine::setVelocityCommand(const Point3D& linearVel, const Point3
 }
 
 void LocomotionEngine::setBodyPoseCommand(const BodyPoseCommand& pose) noexcept {
+    if (state_ == LocomotionState::kSitting || isTransitioning_) {
+        return;
+    }
     userBodyPose_ = pose;
 }
 
@@ -544,7 +547,10 @@ void LocomotionEngine::updateStanding(double dt) noexcept {
         gaitScheduler_.clampVelocityForStepRadius(clampedLin, clampedAng, nominalFeetInBody_);
         for (size_t i = 0; i < kNumLegs; ++i) {
             if (gaitScheduler_.isSwing(i)) {
-                const Point3D measuredNominal = previousEffPose_.applyBodyFk(legs_[i].getCurrentFootInBodyFrame());
+                const Point3D footBody = hasJointFeedback_
+                                             ? legs_[i].getCurrentFootInBodyFrame()
+                                             : legs_[i].getTargetFootInBodyFrame();
+                const Point3D measuredNominal = previousEffPose_.applyBodyFk(footBody);
                 const Point3D target = gaitScheduler_.calculateTouchdownTarget(nominalFeetInBody_[i], clampedLin, clampedAng);
                 const Point3D liftStanceVel = gaitScheduler_.calculateStanceVelocity(clampedLin, clampedAng, measuredNominal);
                 const Point3D touchStanceVel = gaitScheduler_.calculateStanceVelocity(clampedLin, clampedAng, target);
@@ -552,6 +558,7 @@ void LocomotionEngine::updateStanding(double dt) noexcept {
                                                  liftStanceVel, touchStanceVel);
             }
         }
+        updateLocomotion(dt);
         return;
     }
 
@@ -603,7 +610,9 @@ void LocomotionEngine::updateLocomotion(double dt) noexcept {
     if (isCmdZero && allLegsInStance && !anyLegNeedsCentering) {
         idleTimer_ += dt;
         if (idleTimer_ >= config_.idleSettlingTimeSec) {
+            idleTimer_ = 0.0;
             state_ = LocomotionState::kStanding;
+            updateStanding(dt);
             return;
         }
     } else {
@@ -652,7 +661,10 @@ void LocomotionEngine::updateLocomotion(double dt) noexcept {
          config_.legConfig.swingConfig.probeVelocity > 1e-6);
 
     for (size_t i = 0; i < kNumLegs; ++i) {
-        const Point3D measuredNominal = previousEffPose_.applyBodyFk(legs_[i].getCurrentFootInBodyFrame());
+        const Point3D footBody = hasJointFeedback_
+                                     ? legs_[i].getCurrentFootInBodyFrame()
+                                     : legs_[i].getTargetFootInBodyFrame();
+        const Point3D measuredNominal = previousEffPose_.applyBodyFk(footBody);
         const Point3D plannedTouchdown = computeTerrainAwareTarget(i);
 
         if (!probingEnabled && gaitScheduler_.hasTouchdownOccurred(i) &&

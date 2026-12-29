@@ -1,5 +1,7 @@
 #include "hexapod_core/robot/leg.hpp"
 
+#include <cmath>
+
 namespace hexapod::core {
 
 Leg::Leg(uint8_t id, const LegMounting& mounting, const AnalyticalLegKinematics& kinematics,
@@ -18,13 +20,22 @@ bool Leg::setTargetInLegFrame(const Point3D& targetInLegFrame) noexcept {
         return false;
     }
 
-    targetFootInLegFrame_ = targetInLegFrame;
-    targetFootInBodyFrame_ = mountingTransform_.transformPoint(targetInLegFrame);
-
     coxaJoint_.setTargetAngle(angles->coxa);
     femurJoint_.setTargetAngle(angles->femur);
     tibiaJoint_.setTargetAngle(angles->tibia);
-    return true;
+
+    constexpr double kClampEpsRad = 1e-9;
+    const bool saturated =
+        (std::abs(coxaJoint_.getTargetAngle() - angles->coxa) > kClampEpsRad) ||
+        (std::abs(femurJoint_.getTargetAngle() - angles->femur) > kClampEpsRad) ||
+        (std::abs(tibiaJoint_.getTargetAngle() - angles->tibia) > kClampEpsRad);
+
+    targetFootInLegFrame_ = saturated
+                                ? kinematics_.forwardKinematics(getTargetJointAngles())
+                                : targetInLegFrame;
+    targetFootInBodyFrame_ = mountingTransform_.transformPoint(targetFootInLegFrame_);
+
+    return !saturated;
 }
 
 bool Leg::setTargetInBodyFrame(const Point3D& targetInBodyFrame) noexcept {

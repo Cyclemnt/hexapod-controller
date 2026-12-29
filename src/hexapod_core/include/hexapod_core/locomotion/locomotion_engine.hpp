@@ -21,10 +21,10 @@ enum class LocomotionState : uint8_t {
 };
 
 struct LocomotionEngineConfig {
-    double sittingHeight{-0.060};             // -60 mm in body frame
-    double targetStandingHeight{-0.120};      // -120 mm in body frame
-    double stanceRadius{0.135};               // Nominal foot reach in leg frame (meters)
-    double standingTransitionTimeSec{2.0};    // Time to stand up from sitting
+    double sittingHeight{0.010};              // +10 mm in body frame (lifts feet off ground)
+    double targetStandingHeight{-0.102454};   // tibia straight: -0.102454 (tibia 0 deg: -0.100859)
+    double stanceRadius{0.135};               // tibia straight: 0.135 (tibia 0 deg: 0.1545)
+    double standingTransitionTimeSec{2.5};    // Time to stand up from sitting
     double idleVelocityThreshold{0.005};      // Velocity norm threshold below which robot is idle
     double idleSettlingTimeSec{0.25};         // Settling duration with zero velocity before returning to standing
     double bodyPoseFilterTauSec{0.12};        // Low-pass filter time constant for smooth body_pose_cmd tracking

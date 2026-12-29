@@ -9,7 +9,7 @@
 namespace hexapod::core {
 
 struct TerrainEstimatorConfig {
-    double nominalHeight{0.120};      // Nominal standing height h in meters (positive)
+    double nominalHeight{0.102454};   // Nominal standing height h in meters (positive)
     double imuWeight{0.30};           // IMU fusion weight [0.0 = pure terrain fit, 1.0 = pure IMU]
     double maxTiltAngleRad{0.35};     // Maximum compensation tilt angle (~20 deg)
     double maxComShiftMeters{0.035};  // Maximum horizontal CoM shift (35 mm)
@@ -18,7 +18,7 @@ struct TerrainEstimatorConfig {
 struct TerrainEstimate {
     double a{0.0};                     // dz/dx
     double b{0.0};                     // dz/dy
-    double c{-0.120};                  // Height offset
+    double c{-0.102454};               // Height offset
     double terrainPitch{0.0};          // -atan(a)
     double terrainRoll{0.0};           // +atan(b)
     double planarityResidual{0.0};     // RMS vertical residual from fitted plane (meters)
