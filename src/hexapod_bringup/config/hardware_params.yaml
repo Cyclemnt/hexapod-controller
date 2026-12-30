@@ -11,10 +11,6 @@ max_temperature_c: 55     # Maximum allowed servo temperature (deg C)
 fault_debounce_count: 3   # Consecutive faulty readings before tripping safety
 shutdown_on_fault: false  # Cut torque on all 18 servos when safety trips
 
-# Optional command watchdog (holds measured position if controller crashes after first command)
-command_watchdog_topic: "/forward_position_controller/commands"
-command_watchdog_timeout_sec: 1.0
-
 # Bosch BNO055 IMU configuration (I2C)
 imu:
   i2c_device: "/dev/i2c-1"

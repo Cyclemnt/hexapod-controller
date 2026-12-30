@@ -1,61 +1,32 @@
 <?xml version="1.0"?>
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro">
 
-  <xacro:macro name="leg_joint_control" params="joint_name default_id min_pos max_pos use_sim has_hw_yaml hw_cfg:=^">
-    <xacro:if value="${has_hw_yaml}">
-      <xacro:property name="j_cfg" value="${hw_cfg['joints'][joint_name]}"/>
-      <xacro:property name="eff_id" value="${j_cfg['id']}"/>
-      <xacro:property name="eff_offset" value="${j_cfg['zero_offset'] if 'zero_offset' in j_cfg else 0.0}"/>
-      <xacro:property name="eff_dir" value="${j_cfg['direction'] if 'direction' in j_cfg else 1}"/>
-    </xacro:if>
-    <xacro:unless value="${has_hw_yaml}">
-      <xacro:property name="eff_id" value="${default_id}"/>
-      <xacro:property name="eff_offset" value="0.0"/>
-      <xacro:property name="eff_dir" value="1"/>
-    </xacro:unless>
-
-    <joint name="${joint_name}">
+  <!-- On real hardware, everything comes from hardware_params.yaml (hw). -->
+  <xacro:macro name="joint_control" params="name min_pos max_pos use_sim hw:=^">
+    <joint name="${name}">
       <command_interface name="position"/>
       <state_interface name="position"/>
       <state_interface name="velocity"/>
       <state_interface name="effort"/>
       <xacro:unless value="${use_sim}">
-        <param name="id">${eff_id}</param>
-        <param name="zero_offset">${eff_offset}</param>
-        <param name="direction">${eff_dir}</param>
+        <param name="id">${hw['joints'][name]['id']}</param>
+        <param name="zero_offset">${hw['joints'][name].get('zero_offset', 0.0)}</param>
+        <param name="direction">${hw['joints'][name].get('direction', 1)}</param>
         <param name="min_position">${min_pos}</param>
         <param name="max_position">${max_pos}</param>
       </xacro:unless>
     </joint>
   </xacro:macro>
 
-  <xacro:macro name="leg_control" params="leg_num coxa_limit_lower coxa_limit_upper femur_limit_lower femur_limit_upper tibia_limit_lower tibia_limit_upper use_sim has_hw_yaml">
-    <xacro:leg_joint_control joint_name="leg_${leg_num}_coxa_joint"  default_id="${leg_num * 3 + 0}" min_pos="${coxa_limit_lower}"  max_pos="${coxa_limit_upper}"  use_sim="${use_sim}" has_hw_yaml="${has_hw_yaml}"/>
-    <xacro:leg_joint_control joint_name="leg_${leg_num}_femur_joint" default_id="${leg_num * 3 + 1}" min_pos="${femur_limit_lower}" max_pos="${femur_limit_upper}" use_sim="${use_sim}" has_hw_yaml="${has_hw_yaml}"/>
-    <xacro:leg_joint_control joint_name="leg_${leg_num}_tibia_joint" default_id="${leg_num * 3 + 2}" min_pos="${tibia_limit_lower}" max_pos="${tibia_limit_upper}" use_sim="${use_sim}" has_hw_yaml="${has_hw_yaml}"/>
+  <!-- Joint limits are the global properties of hexapod.xacro. -->
+  <xacro:macro name="leg_control" params="leg">
+    <xacro:joint_control name="leg_${leg}_coxa_joint"  min_pos="${coxa_limit_lower}"  max_pos="${coxa_limit_upper}"  use_sim="${use_sim}"/>
+    <xacro:joint_control name="leg_${leg}_femur_joint" min_pos="${femur_limit_lower}" max_pos="${femur_limit_upper}" use_sim="${use_sim}"/>
+    <xacro:joint_control name="leg_${leg}_tibia_joint" min_pos="${tibia_limit_lower}" max_pos="${tibia_limit_upper}" use_sim="${use_sim}"/>
   </xacro:macro>
 
-  <xacro:macro name="hexapod_ros2_control"
-               params="name coxa_limit_lower coxa_limit_upper femur_limit_lower femur_limit_upper tibia_limit_lower tibia_limit_upper use_sim:=true serial_port:='' baud_rate:='' max_torque_nm:='' read_timeout_ms:='' half_duplex_echo:='' min_voltage_v:='' max_temperature_c:='' fault_debounce_count:='' shutdown_on_fault:='' command_watchdog_topic:='' command_watchdog_timeout_sec:='' hardware_params_file:=''">
-    <xacro:property name="has_hw_yaml" value="${hardware_params_file != ''}"/>
-    <xacro:if value="${has_hw_yaml}">
-      <xacro:property name="hw_cfg" value="${xacro.load_yaml(hardware_params_file) or dict()}"/>
-    </xacro:if>
-    <xacro:unless value="${has_hw_yaml}">
-      <xacro:property name="hw_cfg" value="${dict()}"/>
-    </xacro:unless>
-
-    <xacro:property name="eff_serial_port" value="${serial_port if serial_port != '' else (hw_cfg['serial_port'] if 'serial_port' in hw_cfg else '/dev/ttyAMA0')}"/>
-    <xacro:property name="eff_baud_rate" value="${baud_rate if baud_rate != '' else (hw_cfg['baud_rate'] if 'baud_rate' in hw_cfg else 1000000)}"/>
-    <xacro:property name="eff_max_torque" value="${max_torque_nm if max_torque_nm != '' else (hw_cfg['max_torque_nm'] if 'max_torque_nm' in hw_cfg else 3.0)}"/>
-    <xacro:property name="eff_read_timeout" value="${read_timeout_ms if read_timeout_ms != '' else (hw_cfg['read_timeout_ms'] if 'read_timeout_ms' in hw_cfg else 6)}"/>
-    <xacro:property name="eff_half_duplex" value="${half_duplex_echo if half_duplex_echo != '' else (hw_cfg['half_duplex_echo'] if 'half_duplex_echo' in hw_cfg else 'auto')}"/>
-    <xacro:property name="eff_min_voltage" value="${min_voltage_v if min_voltage_v != '' else (hw_cfg['min_voltage_v'] if 'min_voltage_v' in hw_cfg else 6.5)}"/>
-    <xacro:property name="eff_max_temp" value="${max_temperature_c if max_temperature_c != '' else (hw_cfg['max_temperature_c'] if 'max_temperature_c' in hw_cfg else 70)}"/>
-    <xacro:property name="eff_debounce" value="${fault_debounce_count if fault_debounce_count != '' else (hw_cfg['fault_debounce_count'] if 'fault_debounce_count' in hw_cfg else 3)}"/>
-    <xacro:property name="eff_shutdown" value="${shutdown_on_fault if shutdown_on_fault != '' else (hw_cfg['shutdown_on_fault'] if 'shutdown_on_fault' in hw_cfg else 'true')}"/>
-    <xacro:property name="eff_wd_topic" value="${command_watchdog_topic if command_watchdog_topic != '' else (hw_cfg['command_watchdog_topic'] if 'command_watchdog_topic' in hw_cfg else '')}"/>
-    <xacro:property name="eff_wd_timeout" value="${command_watchdog_timeout_sec if command_watchdog_timeout_sec != '' else (hw_cfg['command_watchdog_timeout_sec'] if 'command_watchdog_timeout_sec' in hw_cfg else 0.0)}"/>
+  <xacro:macro name="hexapod_ros2_control" params="name use_sim:=true serial_port:='' hardware_params_file:=''">
+    <xacro:property name="hw" value="${dict() if use_sim else xacro.load_yaml(hardware_params_file)}"/>
 
     <ros2_control name="${name}" type="system">
       <hardware>
@@ -64,26 +35,30 @@
         </xacro:if>
         <xacro:unless value="${use_sim}">
           <plugin>hexapod_hardware/HexapodSystemHardware</plugin>
-          <param name="serial_port">${eff_serial_port}</param>
-          <param name="baud_rate">${eff_baud_rate}</param>
-          <param name="max_torque_nm">${eff_max_torque}</param>
-          <param name="read_timeout_ms">${eff_read_timeout}</param>
-          <param name="half_duplex_echo">${eff_half_duplex}</param>
-          <param name="min_voltage_v">${eff_min_voltage}</param>
-          <param name="max_temperature_c">${eff_max_temp}</param>
-          <param name="fault_debounce_count">${eff_debounce}</param>
-          <param name="shutdown_on_fault">${eff_shutdown}</param>
-          <param name="command_watchdog_topic">${eff_wd_topic}</param>
-          <param name="command_watchdog_timeout_sec">${eff_wd_timeout}</param>
+          <param name="serial_port">${serial_port or hw.get('serial_port', '/dev/ttyAMA0')}</param>
+          <!-- Every other key is optional: the C++ plugin holds the default. -->
+          <xacro:macro name="hw_param" params="key">
+            <xacro:if value="${key in hw}">
+              <param name="${key}">${hw[key]}</param>
+            </xacro:if>
+          </xacro:macro>
+          <xacro:hw_param key="baud_rate"/>
+          <xacro:hw_param key="max_torque_nm"/>
+          <xacro:hw_param key="read_timeout_ms"/>
+          <xacro:hw_param key="half_duplex_echo"/>
+          <xacro:hw_param key="min_voltage_v"/>
+          <xacro:hw_param key="max_temperature_c"/>
+          <xacro:hw_param key="fault_debounce_count"/>
+          <xacro:hw_param key="shutdown_on_fault"/>
         </xacro:unless>
       </hardware>
 
-      <xacro:leg_control leg_num="0" coxa_limit_lower="${coxa_limit_lower}" coxa_limit_upper="${coxa_limit_upper}" femur_limit_lower="${femur_limit_lower}" femur_limit_upper="${femur_limit_upper}" tibia_limit_lower="${tibia_limit_lower}" tibia_limit_upper="${tibia_limit_upper}" use_sim="${use_sim}" has_hw_yaml="${has_hw_yaml}"/>
-      <xacro:leg_control leg_num="1" coxa_limit_lower="${coxa_limit_lower}" coxa_limit_upper="${coxa_limit_upper}" femur_limit_lower="${femur_limit_lower}" femur_limit_upper="${femur_limit_upper}" tibia_limit_lower="${tibia_limit_lower}" tibia_limit_upper="${tibia_limit_upper}" use_sim="${use_sim}" has_hw_yaml="${has_hw_yaml}"/>
-      <xacro:leg_control leg_num="2" coxa_limit_lower="${coxa_limit_lower}" coxa_limit_upper="${coxa_limit_upper}" femur_limit_lower="${femur_limit_lower}" femur_limit_upper="${femur_limit_upper}" tibia_limit_lower="${tibia_limit_lower}" tibia_limit_upper="${tibia_limit_upper}" use_sim="${use_sim}" has_hw_yaml="${has_hw_yaml}"/>
-      <xacro:leg_control leg_num="3" coxa_limit_lower="${coxa_limit_lower}" coxa_limit_upper="${coxa_limit_upper}" femur_limit_lower="${femur_limit_lower}" femur_limit_upper="${femur_limit_upper}" tibia_limit_lower="${tibia_limit_lower}" tibia_limit_upper="${tibia_limit_upper}" use_sim="${use_sim}" has_hw_yaml="${has_hw_yaml}"/>
-      <xacro:leg_control leg_num="4" coxa_limit_lower="${coxa_limit_lower}" coxa_limit_upper="${coxa_limit_upper}" femur_limit_lower="${femur_limit_lower}" femur_limit_upper="${femur_limit_upper}" tibia_limit_lower="${tibia_limit_lower}" tibia_limit_upper="${tibia_limit_upper}" use_sim="${use_sim}" has_hw_yaml="${has_hw_yaml}"/>
-      <xacro:leg_control leg_num="5" coxa_limit_lower="${coxa_limit_lower}" coxa_limit_upper="${coxa_limit_upper}" femur_limit_lower="${femur_limit_lower}" femur_limit_upper="${femur_limit_upper}" tibia_limit_lower="${tibia_limit_lower}" tibia_limit_upper="${tibia_limit_upper}" use_sim="${use_sim}" has_hw_yaml="${has_hw_yaml}"/>
+      <xacro:leg_control leg="0"/>
+      <xacro:leg_control leg="1"/>
+      <xacro:leg_control leg="2"/>
+      <xacro:leg_control leg="3"/>
+      <xacro:leg_control leg="4"/>
+      <xacro:leg_control leg="5"/>
     </ros2_control>
   </xacro:macro>
 

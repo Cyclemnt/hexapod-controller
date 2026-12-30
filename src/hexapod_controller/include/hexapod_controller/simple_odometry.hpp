@@ -5,7 +5,7 @@
 #include <cmath>
 #include <cstddef>
 
-#include "hexapod_core/math/point_3d.hpp"
+#include "hexapod_core/point_3d.hpp"
 
 namespace hexapod::controller {
 
@@ -23,12 +23,7 @@ public:
         double wz{0.0};
     };
 
-    void reset() noexcept {
-        state_ = State{};
-        prevFeetBody_ = {};
-        prevStanceMask_.fill(false);
-        initialized_ = false;
-    }
+    void reset() noexcept { *this = SimpleOdometry{}; }
 
     // Keeps foot history synced without integrating motion (used outside locomotion).
     void syncFrozen(const std::array<core::Point3D, 6>& feetBodyFrame,

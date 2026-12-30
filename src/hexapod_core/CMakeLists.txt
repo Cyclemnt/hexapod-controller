@@ -12,16 +12,11 @@ endif()
 find_package(ament_cmake REQUIRED)
 
 add_library(${PROJECT_NAME}
-    src/kinematics/analytical_leg_kinematics.cpp
-    src/actuator/joint.cpp
-    src/robot/leg.cpp
-    src/robot/hexapod_geometry.cpp
-    src/locomotion/swing_trajectory_generator.cpp
-    src/locomotion/gait_scheduler.cpp
-    src/locomotion/contact_detector.cpp
-    src/locomotion/leg_locomotion_controller.cpp
-    src/locomotion/terrain_estimator.cpp
-    src/locomotion/locomotion_engine.cpp
+    src/leg.cpp
+    src/gait_scheduler.cpp
+    src/swing_trajectory.cpp
+    src/leg_controller.cpp
+    src/locomotion_engine.cpp
 )
 
 target_include_directories(${PROJECT_NAME} PUBLIC

@@ -4,16 +4,6 @@
   <!-- Launch/Xacro arguments for simulation vs real hardware -->
   <xacro:arg name="use_sim" default="true" />
   <xacro:arg name="serial_port" default="" />
-  <xacro:arg name="baud_rate" default="" />
-  <xacro:arg name="max_torque_nm" default="" />
-  <xacro:arg name="read_timeout_ms" default="" />
-  <xacro:arg name="half_duplex_echo" default="" />
-  <xacro:arg name="min_voltage_v" default="" />
-  <xacro:arg name="max_temperature_c" default="" />
-  <xacro:arg name="fault_debounce_count" default="" />
-  <xacro:arg name="shutdown_on_fault" default="" />
-  <xacro:arg name="command_watchdog_topic" default="" />
-  <xacro:arg name="command_watchdog_timeout_sec" default="" />
   <xacro:arg name="hardware_params_file" default="" />
 
   <!-- Include modular components -->
@@ -281,26 +271,7 @@
   <xacro:hexapod_leg index="5" yaw="${-pi / 6.0}"/>
 
   <!-- ros2_control configuration -->
-  <xacro:hexapod_ros2_control
-    name="hexapod_hardware"
-    use_sim="$(arg use_sim)"
-    serial_port="$(arg serial_port)"
-    baud_rate="$(arg baud_rate)"
-    max_torque_nm="$(arg max_torque_nm)"
-    read_timeout_ms="$(arg read_timeout_ms)"
-    half_duplex_echo="$(arg half_duplex_echo)"
-    min_voltage_v="$(arg min_voltage_v)"
-    max_temperature_c="$(arg max_temperature_c)"
-    fault_debounce_count="$(arg fault_debounce_count)"
-    shutdown_on_fault="$(arg shutdown_on_fault)"
-    command_watchdog_topic="$(arg command_watchdog_topic)"
-    command_watchdog_timeout_sec="$(arg command_watchdog_timeout_sec)"
-    hardware_params_file="$(arg hardware_params_file)"
-    coxa_limit_lower="${coxa_limit_lower}"
-    coxa_limit_upper="${coxa_limit_upper}"
-    femur_limit_lower="${femur_limit_lower}"
-    femur_limit_upper="${femur_limit_upper}"
-    tibia_limit_lower="${tibia_limit_lower}"
-    tibia_limit_upper="${tibia_limit_upper}"/>
+  <xacro:hexapod_ros2_control name="hexapod_hardware"
+    use_sim="$(arg use_sim)" serial_port="$(arg serial_port)" hardware_params_file="$(arg hardware_params_file)"/>
 
 </robot>

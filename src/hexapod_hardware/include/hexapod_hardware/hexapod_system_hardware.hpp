@@ -1,197 +1,98 @@
-#ifndef HEXAPOD_HARDWARE_HEXAPOD_SYSTEM_HARDWARE_HPP_
-#define HEXAPOD_HARDWARE_HEXAPOD_SYSTEM_HARDWARE_HPP_
-
+#pragma once
 #include <array>
-#include <atomic>
-#include <condition_variable>
-#include <cstdint>
-#include <memory>
-#include <mutex>
+#include <optional>
 #include <string>
-#include <thread>
 #include <vector>
 
-#include "diagnostic_msgs/msg/diagnostic_array.hpp"
-#include "hardware_interface/handle.hpp"
-#include "hardware_interface/hardware_info.hpp"
-#include "hardware_interface/system_interface.hpp"
-#include "hardware_interface/types/hardware_interface_return_values.hpp"
-#include "hexapod_hardware/posix_serial_port.hpp"
+#include <hardware_interface/system_interface.hpp>
+#include <rclcpp/rclcpp.hpp>
+
+#include "hexapod_hardware/operator_console.hpp"
 #include "hexapod_hardware/sts3215_bus.hpp"
-#include "rclcpp/rclcpp.hpp"
-#include "rclcpp_lifecycle/state.hpp"
-#include "realtime_tools/realtime_publisher.hpp"
-#include "std_msgs/msg/float64_multi_array.hpp"
-#include "std_srvs/srv/trigger.hpp"
+#include "hexapod_hardware/torque_cut.hpp"
 
 namespace hexapod::hardware {
 
-// ROS 2 Control SystemInterface for the 18-DOF Feetech ST3215 hexapod.
+/// ros2_control plugin for the 18 STS3215 servos, with safety monitoring and E-stop.
 class HexapodSystemHardware final : public hardware_interface::SystemInterface {
-public:
-    static constexpr size_t kNumJoints = 18;
-    static constexpr uint16_t kMinSafeTicks = 1024;
-    static constexpr uint16_t kMaxSafeTicks = 3072;
-    static constexpr uint8_t kMaxTorqueDisableVerifyAttempts = 3;
-    static constexpr uint32_t kFeedbackFailureDebounceCount = 3;
-    static constexpr double kTorqueDisableRetryIntervalSec = 0.25;
-    static constexpr double kTorqueDisableRebroadcastIntervalSec = 0.50;
-    static constexpr double kFailedBroadcastRetryIntervalSec = 0.05;
+    using CallbackReturn = hardware_interface::CallbackReturn;
+    using State = rclcpp_lifecycle::State;
 
-    HexapodSystemHardware() noexcept = default;
+public:
     ~HexapodSystemHardware() override;
 
-    hardware_interface::CallbackReturn on_init(
-        const hardware_interface::HardwareComponentInterfaceParams& params) override;
-
-    hardware_interface::CallbackReturn on_configure(
-        const rclcpp_lifecycle::State& previous_state) override;
-
-    hardware_interface::CallbackReturn on_cleanup(
-        const rclcpp_lifecycle::State& previous_state) override;
-
-    hardware_interface::CallbackReturn on_shutdown(
-        const rclcpp_lifecycle::State& previous_state) override;
-
-    hardware_interface::CallbackReturn on_activate(
-        const rclcpp_lifecycle::State& previous_state) override;
-
-    hardware_interface::CallbackReturn on_deactivate(
-        const rclcpp_lifecycle::State& previous_state) override;
-
+    CallbackReturn on_init(const hardware_interface::HardwareComponentInterfaceParams& params) override;
+    CallbackReturn on_configure(const State&) override;
+    CallbackReturn on_cleanup(const State&) override;
+    CallbackReturn on_shutdown(const State&) override;
+    CallbackReturn on_activate(const State&) override;
+    CallbackReturn on_deactivate(const State&) override;
     std::vector<hardware_interface::StateInterface> export_state_interfaces() override;
     std::vector<hardware_interface::CommandInterface> export_command_interfaces() override;
-
-    hardware_interface::return_type read(
-        const rclcpp::Time& time, const rclcpp::Duration& period) override;
-
-    hardware_interface::return_type write(
-        const rclcpp::Time& time, const rclcpp::Duration& period) override;
+    hardware_interface::return_type read(const rclcpp::Time&, const rclcpp::Duration& period) override;
+    hardware_interface::return_type write(const rclcpp::Time&, const rclcpp::Duration&) override;
 
 private:
-    enum class EchoMode : uint8_t {
-        kAuto = 0,
-        kEnabled = 1,
-        kDisabled = 2
+    static constexpr size_t kNumJoints = 18;
+
+    struct Joint {
+        // Configuration
+        double zeroOffset{0.0}, direction{1.0}, lower{0.0}, upper{0.0};
+        // ros2_control interfaces
+        double command{0.0}, position{0.0}, velocity{0.0}, effort{0.0};
+        double lastCommand{0.0};  ///< Last valid command, within limits
+        double resumeFrom{0.0};   ///< Position held when torque was (re)enabled
+        // Monitoring (consecutive occurrences)
+        uint32_t readFailures{0}, statusErrors{0}, faults{0}, lowVoltage{0};
+        ServoHealth health{};
+    };
+    struct Fault {
+        uint8_t id{0};
+        double voltage{0.0};
+        uint8_t temperature{0}, errorFlags{0};
     };
 
-    enum class ResetSlotState : uint8_t {
-        kIdle = 0,
-        kPending = 1,
-        kExecuting = 2,
-        kDone = 3
-    };
-
-    enum class SafetyResetResult : uint8_t {
-        kNone = 0,
-        kSuccess = 1,
-        kFailedRead = 2,
-        kFailedTorqueEnable = 3,
-        kPreemptedByEstop = 4
-    };
-
-    void publishDiagnosticsIfDue();
-    void stopDiagThread() noexcept;
-    void resetTorqueCutState() noexcept;
-    void serviceTorqueDisableRt();
-    void tripSafetyFault(uint8_t servoId, double voltageV, uint8_t tempC, uint8_t errMask);
-    [[nodiscard]] bool disableAllTorque(size_t confirmCount = kNumJoints);
-    [[nodiscard]] bool preloadAndEnableAllTorque(uint32_t timeoutOverrideMs,
-                                                 bool rollbackOnFailure,
-                                                 bool warnOutsideSafeTicks);
+    uint16_t toTicks(size_t i, double rad) const;
+    void logBadServos() const;
+    void updatePositions();  ///< feedback_ -> joints_ (valid servos only)
+    void holdMeasuredPositions();
+    bool enableTorqueAtMeasuredPositions(uint32_t timeoutMs, bool rollback);
+    bool disableAllTorque(size_t confirmCount = kNumJoints);
+    void performReset();
+    void tripFault(uint8_t id, double voltage, uint8_t temperature, uint8_t errorFlags);
+    void monitorOneServo(const rclcpp::Time& readStart, double periodMs);
+    void publishDiagnostics();
     void releaseResources();
 
-    PosixSerialPort serialPort_{};
-    std::unique_ptr<Sts3215Bus> bus_{};
-
-    std::string serialPortName_{"/dev/ttyAMA0"};
+    // Parameters
+    std::string serialPort_{"/dev/ttyAMA0"};
     uint32_t baudRate_{1000000};
-    double maxTorqueNm_{Sts3215Protocol::kDefaultMaxTorqueNm};
-    uint32_t readTimeoutMs_{Sts3215Bus::kDefaultTimeoutMs};
-    EchoMode halfDuplexEchoMode_{EchoMode::kAuto};
-
-    // Safety thresholds & debounce
+    uint32_t readTimeoutMs_{6};
+    std::optional<bool> echo_{};
+    double maxTorqueNm_{3.0};
     double minVoltageV_{6.5};
     uint8_t maxTemperatureC_{70};
-    uint32_t faultDebounceCount_{3};
+    uint32_t debounce_{3};
     bool shutdownOnFault_{true};
 
-    // Optional hardware-level command watchdog
-    std::string commandWatchdogTopic_{};
-    double commandWatchdogTimeoutSec_{0.0};
-    std::atomic<bool> hasReceivedCommand_{false};
-    std::atomic<int64_t> lastCommandNs_{0};
-    bool watchdogHoldActive_{false};
-    std::array<double, kNumJoints> watchdogHoldPositions_{};
-    std::array<double, kNumJoints> lastValidCommands_{};
-
-    std::array<ServoJointConfig, kNumJoints> jointConfigs_{};
-    std::array<double, kNumJoints> lowerLimits_{};
-    std::array<double, kNumJoints> upperLimits_{};
-
-    // Pre-allocated state and command buffers (zero dynamic allocation in read/write)
-    std::array<double, kNumJoints> hwCommands_{};
-    std::array<double, kNumJoints> hwStatesPos_{};
-    std::array<double, kNumJoints> hwStatesVel_{};
-    std::array<double, kNumJoints> hwStatesEff_{};
-
-    std::array<JointFeedback, kNumJoints> feedbackScratch_{};
-    std::array<uint32_t, kNumJoints> feedbackFailureCounters_{};
-    std::array<uint8_t, kNumJoints> servoIdsScratch_{};
-    std::array<uint16_t, kNumJoints> goalTicksScratch_{};
-
-    // Round-robin health telemetry & safety trip state
-    std::array<ServoHealth, kNumJoints> healthStates_{};
-    std::array<uint32_t, kNumJoints> servoStatusErrorCounters_{};
-    std::array<uint32_t, kNumJoints> servoFaultCounters_{};
-    std::array<uint32_t, kNumJoints> servoVoltageCounters_{};
+    Sts3215Bus bus_;
+    std::array<Joint, kNumJoints> joints_{};
+    std::array<uint8_t, kNumJoints> ids_{};
+    std::array<RawFeedback, kNumJoints> feedback_{};
     size_t telemetryIndex_{0};
-    uint32_t voltageDebounceCounter_{0};
-    std::atomic<bool> safetyTripped_{false};
-    std::atomic<bool> estopActive_{false};
-    std::atomic<uint64_t> estopReqSeq_{0};
-    std::atomic<uint64_t> estopDoneSeq_{0};
-    uint64_t lastProcessedEstopSeq_{0};
-    bool estopAwaitingBroadcast_{false};
+    uint32_t busLowVoltage_{0};
 
-    std::atomic<ResetSlotState> resetSafetyState_{ResetSlotState::kIdle};
-    std::atomic<SafetyResetResult> resetSafetyResult_{SafetyResetResult::kNone};
-
-    // Broadcast-first, bounded RT torque disable state
-    bool broadcastTorqueCutSent_{false};
-    bool torqueCutApplied_{false};
-    bool torqueVerifyExhausted_{false};
-    size_t torqueVerifyIndex_{0};
-    std::array<bool, kNumJoints> torqueDisableConfirmed_{};
-    std::array<uint8_t, kNumJoints> torqueDisableAttempts_{};
-    rclcpp::Time lastTorqueBroadcastTime_{0, 0, RCL_STEADY_TIME};
-    rclcpp::Time lastTorqueVerifyAttemptTime_{0, 0, RCL_STEADY_TIME};
-
-    uint8_t lastFaultServoId_{0};
-    double lastFaultVoltageV_{0.0};
-    uint8_t lastFaultTempC_{0};
-    uint8_t lastFaultErrMask_{0};
+    // Safety state (control thread only)
+    bool safetyTripped_{false};
+    bool estop_{false};
+    TorqueCut torqueCut_{};
+    double resume_{1.0};  ///< 0 -> 1: blend from resumeFrom to the commands
+    int64_t lastDiagNs_{0};
+    Fault fault_{};
 
     rclcpp::Logger logger_{rclcpp::get_logger("HexapodSystemHardware")};
-    rclcpp::Clock::SharedPtr steadyClock_{std::make_shared<rclcpp::Clock>(RCL_STEADY_TIME)};
-
-    rclcpp::Node::SharedPtr diagNode_{};
-    rclcpp::CallbackGroup::SharedPtr estopCallbackGroup_{};
-    rclcpp::CallbackGroup::SharedPtr resetSafetyCallbackGroup_{};
-    rclcpp::CallbackGroup::SharedPtr watchdogCallbackGroup_{};
-    rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr estopService_{};
-    rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr resetSafetyService_{};
-    rclcpp::Subscription<std_msgs::msg::Float64MultiArray>::SharedPtr commandWatchdogSub_{};
-    std::shared_ptr<realtime_tools::RealtimePublisher<diagnostic_msgs::msg::DiagnosticArray>> diagPublisher_{};
-    std::mutex diagExecutorMutex_{};
-    std::condition_variable diagExitCv_{};
-    std::shared_ptr<rclcpp::executors::MultiThreadedExecutor> diagExecutor_{};
-    std::atomic<bool> diagStopRequested_{false};
-    bool diagThreadExited_{true};
-    std::jthread diagThread_{};
-    rclcpp::Time lastDiagPublishTime_{0, 0, RCL_STEADY_TIME};
+    rclcpp::Clock::SharedPtr clock_{std::make_shared<rclcpp::Clock>(RCL_STEADY_TIME)};
+    OperatorConsole console_;
 };
 
 }  // namespace hexapod::hardware
-
-#endif  // HEXAPOD_HARDWARE_HEXAPOD_SYSTEM_HARDWARE_HPP_

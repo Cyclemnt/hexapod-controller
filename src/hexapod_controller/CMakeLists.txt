@@ -19,17 +19,11 @@ find_package(hexapod_core REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(tf2_ros REQUIRED)
 
-add_library(${PROJECT_NAME}_lib
-    src/joint_mapping.cpp
+add_executable(locomotion_engine_node
     src/locomotion_engine_node.cpp
 )
-
-target_include_directories(${PROJECT_NAME}_lib PUBLIC
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-    $<INSTALL_INTERFACE:include>
-)
-
-ament_target_dependencies(${PROJECT_NAME}_lib
+target_include_directories(locomotion_engine_node PRIVATE include)
+ament_target_dependencies(locomotion_engine_node
     rclcpp
     geometry_msgs
     std_msgs
@@ -40,24 +34,8 @@ ament_target_dependencies(${PROJECT_NAME}_lib
     tf2_ros
 )
 
-add_executable(locomotion_engine_node
-    src/locomotion_engine_main.cpp
-)
-
-target_link_libraries(locomotion_engine_node
-    ${PROJECT_NAME}_lib
-)
-
-install(TARGETS
-    ${PROJECT_NAME}_lib
-    locomotion_engine_node
-    ARCHIVE DESTINATION lib
-    LIBRARY DESTINATION lib
+install(TARGETS locomotion_engine_node
     RUNTIME DESTINATION lib/${PROJECT_NAME}
-)
-
-install(DIRECTORY include/
-    DESTINATION include
 )
 
 install(DIRECTORY config launch
