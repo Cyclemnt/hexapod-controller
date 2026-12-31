@@ -86,7 +86,7 @@ private:
         param("min_foot_separation", c.minFootSeparation);
 
         std::string gait = declare_parameter<std::string>("gait_type", "tripod");
-        double duty = 0.50;
+        double duty = 0.50;  // minimum stance share for the legs never lifted together to stay down
         if (gait == "quadruped") {
             duty = 2.0 / 3.0;
             c.phaseOffsets = {0.0, 2.0 / 3.0, 1.0 / 3.0, 0.0, 2.0 / 3.0, 1.0 / 3.0};
@@ -97,7 +97,11 @@ private:
             RCLCPP_WARN(get_logger(), "Unknown gait_type '%s', using tripod.", gait.c_str());
         }
         const double requestedDuty = declare_parameter<double>("duty_factor", c.dutyFactor);
-        c.dutyFactor = requestedDuty > 0.0 ? requestedDuty : duty;  // <= 0: gait preset
+        c.dutyFactor = std::max(requestedDuty, duty);  // below the gait minimum, too many legs lift at once
+        if (requestedDuty > 0.0 && requestedDuty < duty) {
+            RCLCPP_WARN(get_logger(), "duty_factor %.2f is too low for gait '%s', using %.2f.", requestedDuty,
+                        gait.c_str(), duty);
+        }
         positiveParam("cycle_period_sec", c.cyclePeriodSec);
         param("max_step_radius", c.maxStepRadius);
 

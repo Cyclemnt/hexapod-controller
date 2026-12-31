@@ -29,7 +29,7 @@ locomotion_engine_node:
     # --- Gait Parameters ---
     gait_type: "tripod"          # Gait pattern: "tripod" (3 stance), "quadruped" (4), "wave" (5)
     cycle_period_sec: 4.0        # Full gait cycle duration (stance + swing) per leg (s)
-    duty_factor: 0.60            # Stance duty factor in (0.0, 1.0); >0.50 in tripod adds 6-leg overlap; <=0 uses preset default
+    duty_factor: 0.60            # Stance share; raised to the gait minimum (tripod 0.50, quadruped 0.67, wave 0.83)
     max_step_radius: 0.035       # Max horizontal half-stroke from neutral foot (0.035 m = 70 mm full step)
     step_height: 0.030           # Foot lift clearance height above ground during swing (m)
     swing_vertical_margin_ratio: 0.0  # Fraction of swing at liftoff AND landing with vertical-only motion (0.0..0.45)
