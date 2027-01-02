@@ -35,7 +35,7 @@ locomotion_engine_node:
     swing_vertical_margin_ratio: 0.0  # Fraction of swing at liftoff AND landing with vertical-only motion (0.0..0.45)
     probe_velocity: 0.010        # Downward probing velocity after the planned touchdown (m/s)
     max_probing_distance: 0.010  # Maximum downward probing depth below ground (m)
-    step_height_boost: 0.025     # Extra step clearance added upon frontal obstacle reflex (m)
+    step_height_boost: 0.030     # Extra step clearance added upon frontal obstacle reflex (m)
 
     # --- Proprioceptive Contact & Obstacle Detection ---
     enable_contact_detection: true      # Touchdown detection, late contact search and obstacle reflex
