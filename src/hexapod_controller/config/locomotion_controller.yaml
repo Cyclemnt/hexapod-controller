@@ -54,7 +54,7 @@ locomotion_engine_node:
       obstacle_window: [0.1, 0.7]
 
     # --- Terrain Adaptation & IMU Fusion ---
-    enable_terrain_adaptation: false     # Enable/disable terrain tilt compensation and CoM slope shift
+    enable_terrain_adaptation: true     # Enable/disable terrain tilt compensation and CoM slope shift
     terrain_attitude_decay_tau_sec: 2.0  # Decay time constant toward level pose on low-confidence/invalid terrain (s, <= 0 disables)
     imu_weight: 1.00                     # IMU vs support-plane weight (0.0 = pure leg plane, 1.0 = pure IMU)
     max_tilt_angle_rad: 0.35             # Maximum roll/pitch attitude compensation on slopes (rad, ~20 deg)

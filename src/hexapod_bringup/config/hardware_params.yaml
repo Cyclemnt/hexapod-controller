@@ -17,7 +17,7 @@ imu:
   i2c_address: 0x28
   frame_id: "base_link"
   publish_rate_hz: 100.0
-  mount_rpy_deg: [0.0, 180.0, 0.0]  # Intrinsic ZYX (roll, pitch, yaw in deg) defining R_{base <- sensor}
+  mount_rpy_deg: [180.0, 0.0, 0.0]  # Intrinsic ZYX (roll, pitch, yaw in deg) defining R_{base <- sensor}
 
 # Joint-to-servo mapping (leg_0 = IDs 0,1,2 ... leg_5 = IDs 15,16,17)
 # zero_offset in radians, raw = direction * cmd + zero_offset
