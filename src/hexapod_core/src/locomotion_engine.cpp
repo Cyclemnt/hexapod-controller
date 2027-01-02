@@ -287,16 +287,31 @@ BodyPose LocomotionEngine::updateBodyPose(double dt) {
         roll -= bodyRoll;
         pitch -= std::atan(measured->a * std::cos(bodyRoll));
 
+        const double groundPitch = -std::atan(ground_->a);
+        const double groundRoll = std::atan(ground_->b * std::cos(groundPitch));
+
         const double weight = imuValid_ ? std::clamp(config_.imuWeight, 0.0, 1.0) : 0.0;
         const double planeWeight = (1.0 - weight) * ground_->confidence;
-        const double fusedRoll = planeWeight * std::atan(ground_->b) + weight * roll;
-        const double fusedPitch = planeWeight * -std::atan(ground_->a) + weight * pitch;
-        const bool useImu = weight > 0.0;
+        double fusedRoll = 0.0, fusedPitch = 0.0;
+        double wantedRoll = 0.0, wantedPitch = 0.0;
+        if (weight > 0.0) {
+            const double legRoll = groundRoll - terrainOffset_[0];
+            const double legPitch = groundPitch - terrainOffset_[1];
+            const double totalWeight = weight + planeWeight;
+            fusedRoll = (planeWeight * legRoll + weight * roll) / totalWeight;
+            fusedPitch = (planeWeight * legPitch + weight * pitch) / totalWeight;
+            wantedRoll = groundRoll - fusedRoll;
+            wantedPitch = groundPitch - fusedPitch;
+        } else {
+            fusedRoll = ground_->confidence * groundRoll;
+            fusedPitch = ground_->confidence * groundPitch;
+        }
+        
         const double h = std::abs(config_.standingHeight);
         const double shift = config_.maxComShiftM, tilt = config_.maxTiltAngleRad;
-        wanted = {std::clamp(-fusedRoll, -tilt, tilt), std::clamp(-fusedPitch, -tilt, tilt),
-                  std::clamp(-h * std::tan(useImu ? pitch : fusedPitch), -shift, shift),
-                  std::clamp(h * std::tan(useImu ? roll : fusedRoll), -shift, shift)};
+        wanted = {std::clamp(wantedRoll, -tilt, tilt), std::clamp(wantedPitch, -tilt, tilt),
+                  std::clamp(-h * std::tan(fusedPitch), -shift, shift),
+                  std::clamp(h * std::tan(fusedRoll), -shift, shift)};
         confidence = std::clamp(std::min(measured->confidence, ground_->confidence), 0.0, 1.0);
     }
 
