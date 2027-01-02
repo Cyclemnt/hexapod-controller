@@ -12,12 +12,17 @@ install(DIRECTORY
   FILES_MATCHING PATTERN "*.py" PATTERN "*.yaml"
 )
 
-# Install Python teleop executable
+# Install Python executables
 install(PROGRAMS
   scripts/teleop_keyboard.py
-  scripts/contact_model.py
   DESTINATION lib/${PROJECT_NAME}
   RENAME teleop_keyboard
+)
+
+install(PROGRAMS
+  scripts/contact_model.py
+  DESTINATION lib/${PROJECT_NAME}
+  RENAME contact_model
 )
 
 if(BUILD_TESTING)
