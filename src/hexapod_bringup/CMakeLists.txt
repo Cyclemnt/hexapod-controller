@@ -15,6 +15,7 @@ install(DIRECTORY
 # Install Python teleop executable
 install(PROGRAMS
   scripts/teleop_keyboard.py
+  scripts/contact_model.py
   DESTINATION lib/${PROJECT_NAME}
   RENAME teleop_keyboard
 )

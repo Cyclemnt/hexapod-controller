@@ -16,6 +16,7 @@ add_library(${PROJECT_NAME}
     src/gait_scheduler.cpp
     src/swing_trajectory.cpp
     src/leg_controller.cpp
+    src/contact_estimator.cpp
     src/locomotion_engine.cpp
 )
 

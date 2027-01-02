@@ -5,50 +5,38 @@
 
 namespace hexapod::core {
 namespace {
-constexpr double kMinSwingSec = 0.08;       // ignore contacts right after liftoff
-constexpr double kSideBlockDebounceSec = 0.15;
-enum { kCoxa, kFemur, kTibia };
-
-double trackingError(const Leg& leg, int joint) { return std::abs(leg.target[joint] - leg.position[joint]); }
-}  // namespace
-
-bool LegController::detectTouchdown(const Leg& leg) const {
-    if (!config_.enableContactDetection || swingTime_ < kMinSwingSec) return false;
-    const double effort = std::max(std::abs(leg.effort[kFemur]), std::abs(leg.effort[kTibia]));
-    if (effort >= config_.criticalEffortThreshold) return true;
-    const double error = std::max(trackingError(leg, kFemur), trackingError(leg, kTibia));
-    return effort >= config_.effortThreshold && error >= config_.trackingErrorThresholdRad;
+constexpr double kSettleSpeed = 0.04;  // m/s, to ease off a foot that went slightly past the contact
+}
+void LegController::resetDetection() {
+    femurRun_ = coxaRun_ = 0;
+    touchdown_ = obstacle_ = false;
 }
 
-bool LegController::detectObstacle(const Leg& leg) const {
-    if (!config_.enableContactDetection || swingTime_ < kMinSwingSec || swingTime_ >= trajectory_.apexTime()) {
-        return false;
-    }
-    const double coxa = std::abs(leg.effort[kCoxa]);
-    if (coxa >= config_.obstacleEffortThreshold ||
-        std::abs(leg.effort[kFemur]) >= config_.obstacleEffortThreshold) {
-        return true;
-    }
-    return coxa >= config_.effortThreshold && trackingError(leg, kCoxa) >= config_.trackingErrorThresholdRad;
-}
+void LegController::addContactSample(const ContactSample& sample) {
+    if (!config_.enableContactDetection || isStance()) return;
+    const double delay = config_.trackingDelaySec + sample.age;
+    const double phase = (elapsed_ - delay) / swingDuration_;  // of the moment the sample was taken
+    const auto inside = [phase](const std::array<double, 2>& w) { return phase >= w[0] && phase <= w[1]; };
 
-void LegController::updateSideBlock(double dt, const Leg& leg) {
-    if (!config_.enableContactDetection) {
-        coxaJamTimer_ = 0.0;
-        sideBlocked_ = false;
-        return;
-    }
-    const bool jammed = std::abs(leg.effort[kCoxa]) >= config_.obstacleEffortThreshold &&
-                        trackingError(leg, kCoxa) >= config_.trackingErrorThresholdRad;
-    dt = std::max(0.0, dt);
-    coxaJamTimer_ = jammed ? coxaJamTimer_ + dt : std::max(0.0, coxaJamTimer_ - 2.0 * dt);
-    sideBlocked_ = coxaJamTimer_ >= kSideBlockDebounceSec;
+    const bool descending = state_ != State::kReflex || swingTime_ - delay >= trajectory_.apexTime();
+    const bool loaded = descending && inside(config_.touchdownWindow) &&
+                        sample.femur > config_.femurContactThreshold;
+    femurRun_ = loaded ? femurRun_ + 1 : 0;
+    if (femurRun_ == 1) contactTime_ = std::max(0.0, swingTime_ - delay);
+
+    const bool blocked = state_ == State::kSwing && inside(config_.obstacleWindow) &&
+                         std::abs(sample.coxa) > config_.coxaObstacleThreshold &&
+                         sample.femur < config_.femurFreeThreshold;
+    coxaRun_ = blocked ? coxaRun_ + 1 : 0;
+
+    touchdown_ |= femurRun_ >= config_.contactDebounceSamples;
+    obstacle_ |= coxaRun_ >= config_.contactDebounceSamples;
 }
 
 void LegController::forceStance(const Point3D& position) {
     state_ = State::kStance;
-    swingTime_ = coxaJamTimer_ = 0.0;
-    sideBlocked_ = false;
+    swingTime_ = elapsed_ = 0.0;
+    resetDetection();
     stance_ = target_ = position;
 }
 
@@ -61,14 +49,15 @@ void LegController::adjustStanceHeight(double dz) {
 void LegController::initiateSwing(const Point3D& start, const Point3D& target, double durationSec,
                                   const Point3D& liftoffVelocity, const Point3D& touchdownVelocity) {
     state_ = State::kSwing;
-    swingTime_ = coxaJamTimer_ = 0.0;
-    sideBlocked_ = false;
+    swingTime_ = elapsed_ = 0.0;
+    swingDuration_ = std::max(durationSec, 1e-4);
+    resetDetection();
     trajectory_.reset(start, target, durationSec, liftoffVelocity, touchdownVelocity);
     target_ = start;
 }
 
 void LegController::finishOrProbe(const Point3D& landing) {
-    if (config_.probingEnabled()) {
+    if (config_.waitsForContact()) {
         state_ = State::kProbing;
     } else {
         state_ = State::kStance;
@@ -76,44 +65,48 @@ void LegController::finishOrProbe(const Point3D& landing) {
     }
 }
 
-void LegController::update(double dt, const Leg& leg, const Point3D& measuredFoot,
-                           const Point3D& stanceVelocity, const Point3D& touchdownTarget,
-                           double swingDuration) {
-    updateSideBlock(dt, leg);
+void LegController::update(double dt, const Point3D& measuredFoot, const Point3D& stanceVelocity,
+                           const Point3D& touchdownTarget) {
     if (isStance()) {
-        if (!sideBlocked_) stance_ += stanceVelocity * dt;
-        target_ = stance_;
+        stance_ += stanceVelocity * dt;
+        const double z = target_.z + std::clamp(stance_.z - target_.z, -kSettleSpeed * dt, kSettleSpeed * dt);
+        target_ = {stance_.x, stance_.y, z};
         return;
     }
     swingTime_ += dt;
+    elapsed_ += dt;
     const auto land = [this](const Point3D& p) {
         state_ = State::kStance;
         stance_ = target_ = p;
     };
 
-    if (state_ == State::kProbing) {
-        if (detectTouchdown(leg)) return land(measuredFoot);
-        const double probeTime = config_.maxProbingDistance / config_.probeVelocity;
-        if (swingTime_ >= trajectory_.duration() + probeTime) return land(measuredFoot);
-        target_ = trajectory_.evaluate(swingTime_).position;
-        return;
+    if (touchdown_) {
+        // Keep the commanded height at the time of contact: measured heights carry servo offsets.
+        state_ = State::kStance;
+        stance_ = {target_.x, target_.y, std::max(target_.z, trajectory_.evaluate(contactTime_).position.z)};
+        return;  // target_ eases up to it
     }
-    if (state_ == State::kSwing && detectObstacle(leg)) {
+    if (state_ == State::kSwing && obstacle_) {
+        const double remaining = std::max(0.10, swingDuration_ - swingTime_);
+        trajectory_.replan(trajectory_.evaluate(swingTime_), touchdownTarget, remaining);
         state_ = State::kReflex;
-        trajectory_.replan(trajectory_.evaluate(swingTime_), touchdownTarget,
-                           std::max(0.10, swingDuration - swingTime_));
         swingTime_ = 0.0;
+        resetDetection();
         target_ = trajectory_.evaluate(0.0).position;
         return;
     }
-    if (state_ == State::kReflex && sideBlocked_) {  // Hold X/Y where the foot is.
-        target_.x = measuredFoot.x;
-        target_.y = measuredFoot.y;
-        if (swingTime_ >= trajectory_.duration()) return finishOrProbe(measuredFoot);
-        target_.z = trajectory_.evaluate(swingTime_).position.z;
+    if (state_ == State::kProbing) {
+        if (config_.enableContactDetection) {
+            // No contact by the end of the window: stay where the leg is.
+            if (elapsed_ - config_.trackingDelaySec > config_.touchdownWindow[1] * swingDuration_) {
+                return land(target_);
+            }
+        } else if (swingTime_ >= trajectory_.duration() + config_.maxProbingDistance / config_.probeVelocity) {
+            return land(measuredFoot);
+        }
+        target_ = trajectory_.evaluate(swingTime_).position;
         return;
     }
-    if (swingTime_ >= trajectory_.apexTime() && detectTouchdown(leg)) return land(measuredFoot);
     if (swingTime_ >= trajectory_.duration()) {
         finishOrProbe(trajectory_.target());
         if (isStance()) return;

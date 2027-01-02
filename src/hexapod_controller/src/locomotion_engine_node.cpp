@@ -4,6 +4,7 @@
 #include <memory>
 #include <numbers>
 #include <string>
+#include <vector>
 
 #include <geometry_msgs/msg/pose.hpp>
 #include <geometry_msgs/msg/transform_stamped.hpp>
@@ -67,6 +68,16 @@ private:
         value = declare_parameter<T>(name, value);
     }
 
+    template <size_t N>
+    void param(const char* name, std::array<double, N>& value) {
+        const auto v = declare_parameter<std::vector<double>>(name, {value.begin(), value.end()});
+        if (v.size() == N) {
+            std::copy(v.begin(), v.end(), value.begin());
+        } else {
+            RCLCPP_WARN(get_logger(), "Parameter '%s' needs %zu values, keeping the default.", name, N);
+        }
+    }
+
     void positiveParam(const char* name, double& value) {
         const double fallback = value;
         param(name, value);
@@ -112,10 +123,18 @@ private:
         param("step_height_boost", c.stepHeightBoost);
 
         param("enable_contact_detection", c.enableContactDetection);
-        param("effort_threshold", c.effortThreshold);
-        param("critical_effort_threshold", c.criticalEffortThreshold);
-        param("tracking_error_threshold_rad", c.trackingErrorThresholdRad);
-        param("obstacle_effort_threshold", c.obstacleEffortThreshold);
+        param("contact_model.coxa_offsets", c.coxaOffsets);
+        param("contact_model.femur_offsets", c.femurOffsets);
+        param("contact_model.coxa_slopes", c.coxaSlopes);
+        param("contact_model.femur_slopes", c.femurSlopes);
+        param("contact_model.friction_width", c.frictionWidth);
+        param("contact_model.femur_threshold", c.femurContactThreshold);
+        param("contact_model.coxa_threshold", c.coxaObstacleThreshold);
+        param("contact_model.femur_free_threshold", c.femurFreeThreshold);
+        param("contact_model.debounce_samples", c.contactDebounceSamples);
+        param("contact_model.tracking_delay_sec", c.trackingDelaySec);
+        param("contact_model.touchdown_window", c.touchdownWindow);
+        param("contact_model.obstacle_window", c.obstacleWindow);
 
         param("enable_terrain_adaptation", c.enableTerrainAdaptation);
         param("terrain_attitude_decay_tau_sec", c.terrainAttitudeDecayTauSec);
@@ -153,7 +172,7 @@ private:
             topic("cmd_vel_topic", "/cmd_vel"), 10,
             [this](const geometry_msgs::msg::Twist& msg) { onCmdVel(msg); });
         jointSub_ = create_subscription<sensor_msgs::msg::JointState>(
-            topic("joint_states_topic", "/joint_states"), rclcpp::QoS(1),
+            topic("joint_states_topic", "/joint_states"), rclcpp::QoS(10),  // every sample counts
             [this](const sensor_msgs::msg::JointState& msg) { onJointStates(msg); });
         imuSub_ = create_subscription<sensor_msgs::msg::Imu>(
             topic("imu_topic", "/imu/data"), rclcpp::QoS(1),
@@ -308,6 +327,9 @@ private:
             leg.position[index % 3] = sign_[index % 3] * msg.position[i];
             leg.effort[index % 3] = hasEffort ? sign_[index % 3] * msg.effort[i] : 0.0;
             seenJoints_ |= 1u << index;
+        }
+        if (seenJoints_ == kAllJoints && hasEffort) {
+            engine_->addJointSample(rclcpp::Time(msg.header.stamp).seconds());
         }
     }
 

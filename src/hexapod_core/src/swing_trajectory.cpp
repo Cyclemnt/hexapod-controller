@@ -72,14 +72,13 @@ TrajectoryPoint SwingTrajectory::evaluate(double t) const {
     TrajectoryPoint p;
     auto& [pos, vel, acc] = p;
 
-    if (t >= duration_) {  // Past the nominal touchdown: keep going down to find the ground.
+    if (t >= duration_) {  // Past the nominal touchdown: follow the ground, going down if probing.
         const bool canProbe = probeVelocity_ > 1e-6;
         const double drop = canProbe ? std::min((t - duration_) * probeVelocity_, maxProbingDistance_) : 0.0;
-        const bool descending = canProbe && drop < maxProbingDistance_;
-        const double drift = descending ? t - duration_ : (canProbe ? maxProbingDistance_ / probeVelocity_ : 0.0);
-        pos = {target_.x + touchdownVelocity_.x * drift, target_.y + touchdownVelocity_.y * drift,
-               target_.z - drop};
-        if (descending) vel = {touchdownVelocity_.x, touchdownVelocity_.y, -probeVelocity_};
+        const Point3D drift = touchdownVelocity_ * (t - duration_);
+        pos = {target_.x + drift.x, target_.y + drift.y, target_.z - drop};
+        vel = {touchdownVelocity_.x, touchdownVelocity_.y,
+               canProbe && drop < maxProbingDistance_ ? -probeVelocity_ : 0.0};
         return p;
     }
 

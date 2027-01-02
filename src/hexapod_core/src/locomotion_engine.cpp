@@ -108,6 +108,12 @@ void LocomotionEngine::setImuOrientation(double roll, double pitch, bool valid) 
     imuPitch_ = valid ? pitch : 0.0;
 }
 
+void LocomotionEngine::addJointSample(double stamp) {
+    std::array<ContactSample, 6> samples{};
+    if (!contact_.push(config_, stamp, legs_, samples)) return;
+    for (int i = 0; i < 6; ++i) controllers_[i].addContactSample(samples[i]);
+}
+
 void LocomotionEngine::update(double dt) {
     if (transitioning_) return updateTransition(dt);
     switch (state_) {
@@ -192,16 +198,14 @@ void LocomotionEngine::updateLocomotion(double dt) {
         idleTimer_ = 0.0;
     }
 
-    const bool pause = stopping || std::any_of(controllers_.begin(), controllers_.end(),
-                                               [](const auto& c) { return c.isSideBlocked(); });
-    Point3D linear = pause ? Point3D{} : cmdLinear_;
-    Point3D angular = pause ? Point3D{} : cmdAngular_;
-    if (!pause) {
+    Point3D linear = stopping ? Point3D{} : cmdLinear_;
+    Point3D angular = stopping ? Point3D{} : cmdAngular_;
+    if (!stopping) {
         Feet feet;
         for (int i = 0; i < 6; ++i) feet[i] = controllers_[i].stancePosition();
         gait_.clampVelocity(linear, angular, feet);
     }
-    if (!pause || !allStance || anyNeedsCentering) gait_.update(dt);
+    if (!stopping || !allStance || anyNeedsCentering) gait_.update(dt);
 
     for (int i = 0; i < 6; ++i) {
         LegController& c = controllers_[i];
@@ -212,7 +216,7 @@ void LocomotionEngine::updateLocomotion(double dt) {
             const double planeZ = ground_->a * touchdown.x + ground_->b * touchdown.y + ground_->c;
             touchdown.z = std::clamp(z + ground_->confidence * (planeZ - z), z - 0.05, z + 0.05);
         }
-        if (!config_.probingEnabled() && gait_.touchdown(i) && !c.isStance() && !c.isReflex()) {
+        if (!config_.waitsForContact() && gait_.touchdown(i) && !c.isStance() && !c.isReflex()) {
             c.forceStance(c.plannedTouchdown());
         }
         if ((!stopping || needsCentering[i]) && gait_.liftoff(i)) {
@@ -222,8 +226,7 @@ void LocomotionEngine::updateLocomotion(double dt) {
                             gait_.stanceVelocity(linear, angular, touchdown));
             if (needsCentering[i]) recentered_[i] = true;
         }
-        c.update(dt, legs_[i], measured, gait_.stanceVelocity(linear, angular, c.stancePosition()),
-                 touchdown, gait_.swingDuration());
+        c.update(dt, measured, gait_.stanceVelocity(linear, angular, c.stancePosition()), touchdown);
         if (c.isStance()) groundFeet_[i] = c.stancePosition();
     }
 
@@ -235,9 +238,6 @@ void LocomotionEngine::updateLocomotion(double dt) {
     const double zStep = error * std::min(1.0, 2.0 * std::max(0.0, dt));
     for (int i = 0; std::abs(zStep) > 1e-7 && i < 6; ++i) {
         if (!controllers_[i].isStance()) continue;
-        // Do not push down harder with a leg that is already heavily loaded.
-        const double load = std::max(std::abs(legs_[i].effort[1]), std::abs(legs_[i].effort[2]));
-        if (zStep < 0.0 && config_.enableContactDetection && load >= config_.criticalEffortThreshold) continue;
         controllers_[i].adjustStanceHeight(zStep);
         groundFeet_[i] = controllers_[i].stancePosition();
     }

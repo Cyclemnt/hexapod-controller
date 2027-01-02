@@ -69,7 +69,8 @@ def _launch_setup(context):
         output='screen',
         parameters=[
             locomotion_config,
-            {'use_sim_time': use_sim_time}
+            # The contact model is fitted on the real servos, not on Gazebo efforts.
+            {'use_sim_time': use_sim_time, 'enable_contact_detection': False}
         ]
     )
 

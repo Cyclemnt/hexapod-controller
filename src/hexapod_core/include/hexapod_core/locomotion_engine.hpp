@@ -3,6 +3,7 @@
 #include <optional>
 #include "hexapod_core/body_pose.hpp"
 #include "hexapod_core/config.hpp"
+#include "hexapod_core/contact_estimator.hpp"
 #include "hexapod_core/gait_scheduler.hpp"
 #include "hexapod_core/leg.hpp"
 #include "hexapod_core/leg_controller.hpp"
@@ -16,6 +17,8 @@ public:
     explicit LocomotionEngine(const Config& config = Config{});
 
     void update(double dt);
+    /// To be called once per joint feedback message, after legs' position and effort are set.
+    void addJointSample(double stamp);
 
     /// Smoothly moves from the current feet positions to the standing or sitting posture.
     void startPosture(bool stand);
@@ -51,6 +54,7 @@ private:
     std::array<Leg, 6> legs_{};
     std::array<LegController, 6> controllers_{};
     GaitScheduler gait_;
+    ContactEstimator contact_{};
 
     State state_{State::kSitting};
     bool transitioning_{false};
