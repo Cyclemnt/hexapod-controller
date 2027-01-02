@@ -3,6 +3,7 @@ build/
 install/
 log/
 plotjuggler/
+bags/
 
 # Python
 __pycache__/
